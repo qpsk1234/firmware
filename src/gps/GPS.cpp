@@ -25,6 +25,9 @@
 #include "SafeFile.h"
 #include "cas.h"
 #include "ubx.h"
+#ifdef TRACKER_T1000_E
+#include "L1s.h"
+#endif
 
 #ifdef ARCH_PORTDUINO
 #include "GpsdSerial.h"
@@ -1055,6 +1058,12 @@ bool GPS::setup()
             delay(250);
         } else if (IS_ONE_OF(gnssModel, GNSS_MODEL_AG3335, GNSS_MODEL_AG3352)) {
 
+#ifdef TRACKER_T1000_E
+            if (L1s::enabled()) {
+                _serial_gps->write("$PAIR066,1,1,1,1,1,0*3B\r\n");
+                delay(1800);
+            } else
+#endif
             if (config.lora.region == meshtastic_Config_LoRaConfig_RegionCode_IN ||
                 config.lora.region == meshtastic_Config_LoRaConfig_RegionCode_NP_865) {
                 _serial_gps->write("$PAIR066,1,0,1,0,0,1*3B\r\n"); // Enable GPS+GALILEO+NAVIC
@@ -1309,6 +1318,9 @@ void GPS::setPowerState(GPSPowerState newState, uint32_t sleepTime)
         break;
 
     case GPS_OFF:
+#ifdef TRACKER_T1000_E
+        L1s::running=false;
+#endif
         assert(sleepTime == 0);                                     // This is an indefinite sleep
         powerMon->clearState(meshtastic_PowerMon_State_GPS_Active); // Report change for power monitoring (during testing)
 #ifdef HAS_AIROHA_SLEEP
@@ -1523,6 +1535,13 @@ void GPS::up()
 // We've finished a GPS search cycle (lock or timeout). Enter a low power state, potentially.
 void GPS::down()
 {
+#ifdef TRACKER_T1000_E
+    // While L1S reception is running (continuous, or intermittent window not
+    // yet finished), do not let the normal GPS scheduling put the receiver
+    // to sleep. gps_update_interval >= 10s would otherwise hard-sleep it.
+    if (L1s::enabled() && !L1s::done())
+        return;
+#endif
     if (scheduling.hasValidFixSinceSearchStarted())
         scheduling.informGotLock();
     else
@@ -1679,12 +1698,40 @@ int32_t GPS::runOnce()
     //   --> If we have a time and a location --> publishUpdate
     //   --> If we had a location before but don't now --> publishUpdate
     //   --> down()
+#ifdef TRACKER_T1000_E
+    if (L1s::enabled()) {
+        L1s::tick();
+        if (powerState != GPS_ACTIVE && L1s::due()) up();
+        static uint8_t stage=0;
+        if (powerState == GPS_ACTIVE && !L1s::running) {
+            L1s::start=millis();
+            L1s::running=true;
+            stage=0;
+            digitalWrite(GPS_RTC_INT,HIGH);
+            delay(3);
+            digitalWrite(GPS_RTC_INT,LOW);
+            digitalWrite(GPS_SLEEP_INT,LOW);
+        }
+        if (powerState == GPS_ACTIVE) {
+            // Stagger commands so the GPS thread can drain UART while the receiver restarts.
+            static const uint16_t offsets[]={150,500,2500,3200,4000};
+            static const char *const cmds[]={"$PAIR382,1*2E\r\n","$PAIR066,1,1,1,1,1,0*3B\r\n",
+                "$PAIR410,0*23\r\n","$PAIR420,1*21\r\n","$PAIR400,3*21\r\n"};
+            if(stage<5 && uint32_t(millis()-L1s::start)>=offsets[stage]) {
+                _serial_gps->write(cmds[stage++]);
+            }
+        }
+    }
+#endif
     if (whileActive()) {
         // if we have received valid NMEA claim we are connected
         setConnected();
     }
 
     // If we're due for an update, wake the GPS
+#ifdef TRACKER_T1000_E
+    if (!L1s::enabled())
+#endif
     if (!config.position.fixed_position && powerState != GPS_ACTIVE && scheduling.isUpdateDue())
         up();
 
@@ -1754,6 +1801,9 @@ int32_t GPS::runOnce()
             }
 
             // There's a chance we just got a time, so keep going to see if we can get a location too
+#ifdef TRACKER_T1000_E
+            if (!L1s::enabled())
+#endif
             if (tooLong || holdExpired) {
                 down();
             }
@@ -1764,6 +1814,17 @@ int32_t GPS::runOnce()
 #endif
         }
     }
+#ifdef TRACKER_T1000_E
+    if (L1s::enabled() && powerState==GPS_ACTIVE && L1s::done()) {
+        _serial_gps->write("$PAIR382,0*2F\r\n");
+        _serial_gps->flush();
+        digitalWrite(GPS_SLEEP_INT,HIGH);
+        L1s::running=false;
+        fixHoldEnds=0;
+        down();
+        if (powerState==GPS_IDLE) setPowerState(GPS_HARDSLEEP, 1000);
+    }
+#endif
     // ===================== end GPS_ACTIVE state ========================
 
     if (config.position.fixed_position == true && hasValidLocation)
@@ -2439,6 +2500,9 @@ bool GPS::whileActive()
     // First consume any chars that have piled up at the receiver
     while (_serial_gps->available() > 0) {
         int c = _serial_gps->read();
+#ifdef TRACKER_T1000_E
+        if (L1s::enabled() && L1s::feed(c)) continue;
+#endif
         UBXscratch[charsInBuf] = c;
 #if GPS_DEBUG
         debugmsg += vformat("%c", (c >= 32 && c <= 126) ? c : '.');
