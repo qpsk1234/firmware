@@ -68,8 +68,29 @@ static void drainOutbox() {
     sendNow(outbox[outHead].channel,outbox[outHead].text);
     outHead=(outHead+1)%8;
 }
-static void tick() { drainOutbox(); }
+// Periodic satellite/reception status for the settings app, via debug log
+// (LogRadio) only; no longer posted to a mesh channel.
+static void tick() {
+    drainOutbox();
+    if(!enabled())return;
+    uint32_t now=millis();
+    if(lastStatusMs && uint32_t(now-lastStatusMs)<60000UL)return;
+    unsigned ch=channel();
+    lastStatusMs=now;
+    bool usb=(NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)!=0;
+    int batt=powerStatus && powerStatus->getHasBattery() ? powerStatus->getBatteryChargePercent() : -1;
+    uint32_t ago=lastSeenMs ? uint32_t(now-lastSeenMs)/1000 : 0;
+    char text[160];
+    snprintf(text,sizeof(text),
+        "[QZSS] L1SSTAT run=%u cont=%u usb=%u batt=%d prn=%lu mt43=%lu mt44=%lu ago=%lus ch=%u min=%u per=%lus dc=%lu rc=%lu rej=%lu",
+        running?1:0, continuous()?1:0, usb?1:0, batt,
+        (unsigned long)lastPrn,(unsigned long)count43,(unsigned long)count44,(unsigned long)ago,ch,settings()&255,(unsigned long)(period()/1000),
+        (unsigned long)lastDc,(unsigned long)lastRc,(unsigned long)rejected);
+    LOG_INFO("%s",text);
+}
 static void report(unsigned mt, unsigned prn, const uint8_t *p) {
+    // Debug: log every received frame before dedup/rejection (visible in app debug log).
+    LOG_INFO("L1S frame mt=%u prn=%u dc=%u rc=%u", mt, prn, (p[0]>>1)&15, p[0]>>5);
     lastSeenMs=millis(); lastPrn=prn;
     if(mt==43)count43++; else if(mt==44)count44++;
     unsigned ch=channel();
