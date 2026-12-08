@@ -13,6 +13,6 @@ static bool feed(uint8_t c) {
     i=0;
     if(b[end]!=170 || b[end+1]!=68)return true;
     uint8_t x=0;for(unsigned j=2;j<end;j++)x^=b[j];
-    if(!x && b[2]==225 && b[3]==7 && b[4]==36 && b[7]==43)report(b[7],b[6],b+14);
+    if(!x && b[2]==225 && b[3]==7 && b[4]==36 && (b[7]==43 || b[7]==44))report(b[7],b[6],b+14);
     return true;
 }
