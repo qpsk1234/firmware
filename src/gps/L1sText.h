@@ -285,9 +285,11 @@ static void formatMt43(const uint8_t *p, char *out, unsigned cap) {
     unsigned month = field(p, 21, 4), day = field(p, 25, 5);
     unsigned hour = field(p, 30, 5), minute = field(p, 35, 6);
     unsigned infoType = field(p, 41, 2);
-    b.add("[QZSS] 災危通報（");
+    b.add("[QZSS] ");
+    if (rc == 7) b.add("【訓練/試験】");
+    b.add("災危通報（");
     ADD_NAME(b, disasterCategory, (int)dc);
-    b.add("）（");
+    b.addf(" DC%u）（", dc);
     ADD_NAME(b, informationType, (int)infoType);
     b.add("）［");
     ADD_NAME(b, reportClassification, (int)rc);
