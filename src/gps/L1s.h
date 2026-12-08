@@ -13,8 +13,11 @@ static uint32_t lastStatusMs;
 static unsigned settings() { return config.position.gps_attempt_time; }
 static bool enabled() {
     unsigned w=settings();
-    return (w>>16)==0x4c53 && !(w&0xe000) && (w&255)>0 && (w&255)<=120 && !config.position.fixed_position;
+    return (w>>16)==0x4c53 && !(w&0x8000) && (w&255)>0 && (w&255)<=120 && !config.position.fixed_position;
 }
+static bool debug() { return settings()&0x2000; }
+static uint32_t activeUntilMs;
+static bool active() { return activeUntilMs && int32_t(activeUntilMs-millis())>0; }
 static uint32_t period() {
     return Default::getConfiguredOrDefaultMs(config.position.gps_update_interval, default_gps_update_interval);
 }
@@ -22,8 +25,8 @@ static bool continuous() {
     return ((settings()&256) && (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)) ||
         (settings()&255)*60000UL>=period();
 }
-static bool due() { return continuous() || uint32_t(millis()-start)>=period(); }
-static bool done() { return !continuous() && uint32_t(millis()-start)>=(settings()&255)*60000UL; }
+static bool due() { return active() || continuous() || uint32_t(millis()-start)>=period(); }
+static bool done() { return !active() && !continuous() && uint32_t(millis()-start)>=(settings()&255)*60000UL; }
 static unsigned channel() { return (settings()>>9)&15; }
 static bool channelOk(unsigned ch) {
     return ch && ch<channels.getNumChannels() &&
@@ -73,6 +76,7 @@ static void drainOutbox() {
 static void tick() {
     drainOutbox();
     if(!enabled())return;
+    if((settings()&0x4000) && !active()) { activeUntilMs=millis()+60000UL; lastStatusMs=0; }
     uint32_t now=millis();
     if(lastStatusMs && uint32_t(now-lastStatusMs)<60000UL)return;
     unsigned ch=channel();
@@ -85,7 +89,7 @@ static void tick() {
         "[QZSS] L1SSTAT run=%u cont=%u usb=%u batt=%d prn=%lu mt43=%lu mt44=%lu ago=%lus ch=%u min=%u per=%lus dc=%lu rc=%lu rej=%lu",
         running?1:0, continuous()?1:0, usb?1:0, batt,
         (unsigned long)lastPrn,(unsigned long)count43,(unsigned long)count44,(unsigned long)ago,ch,settings()&255,(unsigned long)(period()/1000),
-        (unsigned long)lastDc,(unsigned long)lastRc,(unsigned long)rejected);
+        (unsigned long)lastDc,(unsigned long)lastRc,(unsigned long)rejected,debug()?1:0,active()?1:0);
     LOG_INFO("%s",text);
 }
 static void report(unsigned mt, unsigned prn, const uint8_t *p) {
@@ -111,7 +115,7 @@ static void report(unsigned mt, unsigned prn, const uint8_t *p) {
     static unsigned cursor;
     uint8_t key[26]; memcpy(key,p,26);key[25]&=0xfe;
     uint32_t now=millis();
-    for(auto &e:history) {
+    for(auto &e:history) { if(debug())break;
         if(e.channel && uint32_t(now-e.when)>=86400000UL)e.channel=0;
         if(e.channel==ch && e.mt==mt && !memcmp(e.data,key,26))return;
     }
