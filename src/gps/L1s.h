@@ -29,7 +29,46 @@ static bool channelOk(unsigned ch) {
     return ch && ch<channels.getNumChannels() &&
         channels.getByIndex(ch).role==meshtastic_Channel_Role_SECONDARY && service && router;
 }
-static void tick() {}
+// Outgoing queue: long texts are split into <=180-byte chunks (UTF-8 safe)
+// and sent one every 5 seconds so the mesh is not flooded.
+struct Outbox { char text[200]; uint8_t channel; };
+static Outbox outbox[8];
+static unsigned outHead, outTail;
+static uint32_t lastSendMs;
+static void sendNow(unsigned ch, const char *text) {
+    auto packet=router->allocForSending();
+    if(!packet)return;
+    packet->channel=ch;packet->to=NODENUM_BROADCAST;packet->want_ack=false;
+    packet->decoded.portnum=meshtastic_PortNum_TEXT_MESSAGE_APP;
+    auto &body=packet->decoded.payload;
+    body.size=snprintf((char*)body.bytes,sizeof(body.bytes),"%s",text);
+    service->sendToMesh(packet,RX_SRC_LOCAL,true);
+    lastSendMs=millis();
+}
+static void postText(unsigned ch, const char *text) {
+    unsigned len=strlen(text);
+    if(len<=180) { sendNow(ch,text); return; }
+    unsigned parts=(len+159)/160;
+    unsigned pos=0;
+    for(unsigned i=0;i<parts;i++) {
+        unsigned next=(outTail+1)%8;
+        if(next==outHead)break; // queue full: drop the rest
+        unsigned chunk=len-pos>160?160:len-pos;
+        while(chunk>0 && pos+chunk<len && (text[pos+chunk]&0xc0)==0x80)chunk--;
+        auto &o=outbox[outTail];
+        o.channel=ch;
+        snprintf(o.text,sizeof(o.text),"(%u/%u) %.*s",i+1,parts,(int)chunk,text+pos);
+        outTail=next;
+        pos+=chunk;
+    }
+}
+static void drainOutbox() {
+    if(outHead==outTail)return;
+    if(lastSendMs && uint32_t(millis()-lastSendMs)<5000UL)return;
+    sendNow(outbox[outHead].channel,outbox[outHead].text);
+    outHead=(outHead+1)%8;
+}
+static void tick() { drainOutbox(); }
 static void report(unsigned mt, unsigned prn, const uint8_t *p) {
     lastSeenMs=millis(); lastPrn=prn;
     if(mt==43)count43++; else if(mt==44)count44++;
