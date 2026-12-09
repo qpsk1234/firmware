@@ -21,6 +21,8 @@ L1S（災危通報）対応**を反映した Fork です。ブランチ `l1s-t10
 
 ## L1S の設定方法
 
+設定アプリのリポジトリ：[qpsk1234/t1000e-l1s-tool](https://github.com/qpsk1234/t1000e-l1s-tool)
+
 L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用の設定アプリ
 （T1000-E L1S 設定アプリ）で行う想定**です。
 
