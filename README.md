@@ -39,9 +39,9 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
   長文は QzssDcr が分割して送信
 - 間欠受信／常時受信のスケジューリング（USB 給電中は常時、など）
 - 同一内容の重複排除（QzssDcr の永続キャッシュ）
-- Debug フラグ（重複排除の無効化）と能動的受信（60 秒枠の即時受信）
+- Debug フラグ（重複排除の無効化）、能動的受信（1/3/5/10 分から選択）、重複排除キャッシュのリセット（設定アプリから）
 
-受信状態（L1SSTAT）はチャネルへ投稿せず、デバッグログ（LogRadio）へ出力します。出力はGPSスレッドが動いている間（受信枠の中や常時受信時）に約1分ごとで、GPS更新間隔を長くして間欠受信にしている間は、受信枠の外では出力されません。
+診断（config ack と L1SSTAT）はチャネルへ投稿せず、接続中のスマホ宛てのみに送ります。L1SSTAT は能動的受信の 1 分枠では終了時に 1 回、それより長い枠では毎分 1 回で、見えた PRN、MT43/MT44 数、uart=/f17=/bad=、sats=/fix= を含みます。
 
 ## L1S の設定方法
 
@@ -50,9 +50,10 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
 L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用の設定アプリ
 （T1000-E L1S 設定アプリ）で行う想定**です。
 
-- 設定アプリ APK: [docs/T1000eL1sTool-v2.0.apk](docs/T1000eL1sTool-v2.0.apk)
+- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261209.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261209.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
+  能動的受信の時間指定と重複排除リセットはこの組み合わせで使えます（両方一緒に更新してください）
 - 設定アプリで、L1S 受信の有効／無効、USB 給電中常時受信、L1S 監視間隔、
-  GPS 監視間隔、投稿先チャネル、能動的受信、Debug を設定・確認できます
+  GPS 監視間隔、投稿先チャネル、能動的受信（1/3/5/10 分）、Debug、重複排除リセットを設定・確認できます
 - 通常の Meshtastic 利用（メッセージ送受信など）は公式アプリを使ってください。
   BLE 接続は 1 アプリずつなので、設定アプリと公式アプリは同時接続できません
 
@@ -62,19 +63,18 @@ L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用�
 
 ## T1000-E 向けビルドで対象となる source
 
-L1S 対応の変更は以下のファイルに集約されています（すべて
+L1S 対応の変更は以下のファイルに集約されています（T1000-E 向け部分は
 `#ifdef TRACKER_T1000_E` で囲まれ、他機種のビルドには影響しません）。
 
 | パス | 役割 |
 |---|---|
 | `src/gps/GPS.cpp` | 既存 GPS 処理への差し込み（PAIR 有効化の送信、受信スケジューリング、バイナリフレームの取り込み） |
-| `src/gps/L1s.h` | L1S 設定の解釈、受信状態管理、チャネル投稿、分割送信キュー、重複排除、L1SSTAT 出力 |
+| `src/gps/L1s.h` | L1S 設定の解釈、受信状態管理、QzssDcr への受け渡し、スマホ宛て診断（L1SSTAT） |
 | `src/gps/L1sParser.h` | バイナリフレーム 2017 のパーサ |
-| `src/gps/L1sText.h` | 災危通報の日本語展開（コード表と文生成、UTC→JST 変換） |
-| `L1S-CHANGES.md` | 変更内容の詳細まとめ |
-| `android-l1s-full.patch` | Meshtastic-Android へ L1S 表示機能を足す場合のパッチ（参考） |
-
-詳細は [L1S-CHANGES.md](L1S-CHANGES.md) を参照してください。
+| `src/gps/QzssDcr.cpp` / `QzssDcr.h` | t-miura 氏の日本語展開・重複排除・投稿（T1000-E 向け制御は `#ifdef TRACKER_T1000_E`） |
+| `src/modules/AdminModule.cpp` | L1S 設定保存の即時反映（再起動なし）と config ack |
+| `src/mesh/MeshService.cpp` | メインループからの L1S tick 駆動 |
+| `docs/T1000-E-Mesh-L1S-l1s-develop-20261209.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
 
 ## ビルド方法
 
