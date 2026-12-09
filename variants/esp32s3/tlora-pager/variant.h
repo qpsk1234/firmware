@@ -55,7 +55,7 @@
 #define SPI_MISO MISO
 #define SPI_CS 21
 #define SDCARD_CS SPI_CS
-#define SD_SPI_FREQUENCY 75000000U
+#define SD_SPI_FREQUENCY 20000000U
 
 // TCA8418 keyboard
 #define I2C_NO_RESCAN
@@ -64,24 +64,29 @@
 
 // audio codec ES8311
 #define HAS_I2S
+#define AUDIO_RTTTL_SAMPLE_RATE 44100
 #define DAC_I2S_BCK 11
 #define DAC_I2S_WS 18
 #define DAC_I2S_DOUT 45
 #define DAC_I2S_DIN 17
 #define DAC_I2S_MCLK 10
 
-// gyroscope BHI260AP
-#define HAS_BHI260AP
-
 // battery charger BQ25896
 #define HAS_PPM 1
 #define XPOWERS_CHIP_BQ25896
+// Cap fast charge <= 0.5C (750 mA) for the 1500 mAh cell; pair 128 mA ITERM with 4208 mV VREG
+#define BQ25896_CHARGE_TARGET_MV 4208
+#define BQ25896_CHARGE_CURRENT_MA 704
+#define BQ25896_TERM_CURRENT_MA 128
+#define LIPO_CHARGER_USE_OCV_PERCENT 1
 
 // battery quality management BQ27220
 #define HAS_BQ27220 1
 #define BQ27220_I2C_SDA SDA
 #define BQ27220_I2C_SCL SCL
 #define BQ27220_DESIGN_CAPACITY 1500
+#define BQ27220_USE_GAUGE_SOC 1
+#define BQ27220_TAPER_CURRENT_MA 180
 
 // NFC ST25R3916
 #define NFC_INT 5
@@ -96,10 +101,17 @@
 #define EXPANDS_KB_RST (2)
 // AudioThread powers the amp on/off around playback via this (opt-in) hook.
 #define AUDIO_AMP_ENABLE(on) io.digitalWrite(EXPANDS_AMP_EN, (on) ? HIGH : LOW)
+#define AUDIO_AMP_SETTLE_MS 150 // NS4150B typical startup is 120 ms.
+// Allow the XL9555-switched speaker amp to leave shutdown while I2S clocks settle before note #1.
+#define AUDIO_TAKE_LEAD_IN_MS() 250U
 #define EXPANDS_LORA_EN (3)
 #define EXPANDS_GPS_EN (4)
 #define EXPANDS_NFC_EN (5)
 #define EXPANDS_GPS_RST (7)
+#if defined(T_LORA_PAGER)
+void resetPagerGpsReceiver();
+void powerCyclePagerGpsReceiver();
+#endif
 #define EXPANDS_KB_EN (8)
 #define EXPANDS_GPIO_EN (9)
 #define EXPANDS_SD_DET (10)

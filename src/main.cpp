@@ -31,6 +31,9 @@
 #include "detect/ScanI2C.h"
 #include "error.h"
 #include "gps/RTC.h"
+#if defined(HAS_QZSS_DCR)
+#include "gps/QzssDcr.h"
+#endif
 
 #ifdef SENSECAP_INDICATOR // on the indicator run the additional serial port for the RP2040
 #include "IndicatorSerial.h"
@@ -189,6 +192,9 @@ PCA95X5_CLS io;
 
 #if HAS_TFT
 extern void tftSetup(void);
+#if defined(T_LORA_PAGER)
+extern void startTftTask(void);
+#endif
 #endif
 
 #ifdef HAS_UDP_MULTICAST
@@ -282,7 +288,14 @@ std::pair<uint8_t, TwoWire *> nodeTelemetrySensorsMap[_meshtastic_TelemetrySenso
 
 Router *router = NULL; // Users of router don't care what sort of subclass implements that API
 
+#if defined(T_LORA_PAGER) && defined(HAS_TFT)
+static char pager_firmware_version[64];
+#endif
+#if defined(HAS_QZSS_DCR)
+const char *firmware_version = (xstr(APP_VERSION)[0] ? xstr(APP_VERSION) " + L1S" : "unset + L1S");
+#else
 const char *firmware_version = optstr(APP_VERSION_SHORT);
+#endif
 
 const char *getDeviceName()
 {
@@ -371,6 +384,10 @@ void printInfo()
 #ifndef PIO_UNIT_TESTING
 void setup()
 {
+#if defined(T_LORA_PAGER) && defined(HAS_TFT)
+    snprintf(pager_firmware_version, sizeof(pager_firmware_version), "%s + MUI L1S", optstr(APP_VERSION));
+    firmware_version = pager_firmware_version;
+#endif
 
     // initialize power HAL layer as early as possible
     powerHAL_init();
@@ -1167,6 +1184,14 @@ void setup()
         screen->setup();
 #endif
 
+#if defined(HAS_QZSS_DCR)
+#if HAS_SCREEN
+    if (!screen)
+        messageStore.loadFromFlash();
+#endif
+    QzssDcr::begin();
+#endif
+
 #if defined(SENSECAP_INDICATOR)
     // The ST7701 panel shares SCK/MOSI/MISO (41/48/47) with the SX1262, and its host is SPI2_HOST,
     // which on the S3 is the same peripheral as the Arduino `SPI` object (FSPI == SPI2).
@@ -1196,6 +1221,11 @@ void setup()
         LOG_DEBUG("Tracker/Sensor: Skip start melody");
     else
         playStartMelody();
+
+#if HAS_TFT && defined(T_LORA_PAGER)
+    // Start the MUI LVGL task after boot-time I2C initialization finishes to avoid bus contention.
+    startTftTask();
+#endif
 
 #if !MESHTASTIC_EXCLUDE_MQTT
     mqttInit();

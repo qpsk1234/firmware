@@ -8,6 +8,9 @@
 #include "comms/PacketServer.h"
 #include "graphics/DeviceScreen.h"
 #include "graphics/driver/DisplayDriverConfig.h"
+#if defined(T_LORA_PAGER)
+#include "graphics/driver/DisplayDriver.h"
+#endif
 #if HAS_MUI_MIRROR
 #include "NodeDB.h"
 #include "graphics/DisplayMirror.h"
@@ -16,6 +19,18 @@
 #include "lvgl.h"
 #endif
 #include "util/ISpiLock.h"
+
+#if defined(HAS_QZSS_DCR)
+#include "UptimeClock.h"
+#include "generated/ui_320x240/screens.h"
+#include "generated/ui_320x240/styles.h"
+#include "gps/QzssDcr.h"
+#include "mesh/Throttle.h"
+#include <vector>
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+#include "gps/GPS.h"
+#endif
+#endif
 
 #ifdef ARCH_PORTDUINO
 #include "PortduinoGlue.h"
@@ -247,23 +262,26 @@ static CallbackObserver<DeviceScreen, esp_sleep_wakeup_cause_t> *endSleepObserve
 /**
  * Lends spiLock to device-ui so it can guard its own bus traffic.
  *
- * This used to be a coarse hold around the whole UI cycle in tft_task_handler(). On
- * boards where the TFT, SD card and LoRa radio share one SPI bus (T-Deck), that blocked
- * every radio operation on the main loop for an entire render+flush - tens to hundreds
- * of milliseconds while the UI animates, felt as mesh RX/TX latency. Most of that time
- * is LVGL timer work and rendering into the draw buffer, which touches no SPI at all.
+ * This used to be a coarse hold around the whole UI cycle in
+ * tft_task_handler(). On boards where the TFT, SD card and LoRa radio share one
+ * SPI bus (T-Deck), that blocked every radio operation on the main loop for an
+ * entire render+flush - tens to hundreds of milliseconds while the UI animates,
+ * felt as mesh RX/TX latency. Most of that time is LVGL timer work and
+ * rendering into the draw buffer, which touches no SPI at all.
  *
- * device-ui now takes the lock only around real transfers, so the bus is free during the
- * CPU-only majority of a redraw.
+ * device-ui now takes the lock only around real transfers, so the bus is free
+ * during the CPU-only majority of a redraw.
  *
- * Reentrant because ISpiLock requires it: device-ui guards at method granularity, so a
- * caller that already holds the bus can reach another guarded method, while spiLock is a
- * plain binary semaphore that would self-deadlock on the second take. Track the owning
- * thread and only touch the underlying lock on the outermost acquire.
+ * Reentrant because ISpiLock requires it: device-ui guards at method
+ * granularity, so a caller that already holds the bus can reach another guarded
+ * method, while spiLock is a plain binary semaphore that would self-deadlock on
+ * the second take. Track the owning thread and only touch the underlying lock
+ * on the outermost acquire.
  *
- * Only the owner writes owner/depth, and only while holding the lock, so no additional
- * synchronization is needed: a thread that does not own it either reads some other
- * thread's id or the unowned sentinel, and in both cases correctly goes on to block.
+ * Only the owner writes owner/depth, and only while holding the lock, so no
+ * additional synchronization is needed: a thread that does not own it either
+ * reads some other thread's id or the unowned sentinel, and in both cases
+ * correctly goes on to block.
  */
 class ReentrantSpiLock : public ISpiLock
 {
@@ -287,8 +305,9 @@ class ReentrantSpiLock : public ISpiLock
             depth++;
             return true;
         }
-        // A timed-out take holds nothing: claiming ownership anyway would let this thread's next
-        // lock() skip the real acquire, and its unlock() release a bus it never held.
+        // A timed-out take holds nothing: claiming ownership anyway would let this
+        // thread's next lock() skip the real acquire, and its unlock() release a
+        // bus it never held.
         if (!spiLock->lock(timeout))
             return false;
         owner = self;
@@ -320,6 +339,451 @@ class ReentrantSpiLock : public ISpiLock
 };
 
 static ReentrantSpiLock reentrantSpiLock;
+
+#if defined(HAS_QZSS_DCR)
+namespace
+{
+lv_obj_t *qzssDialog = nullptr;
+lv_obj_t *qzssSettingsLabel = nullptr;
+lv_group_t *qzssGroup = nullptr;
+std::vector<std::pair<lv_indev_t *, lv_group_t *>> qzssPreviousGroups;
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+lv_obj_t *qzssRescanButton = nullptr;
+lv_obj_t *qzssRescanButtonLabel = nullptr;
+lv_obj_t *rescanPopup = nullptr;
+lv_obj_t *rescanPopupPanel = nullptr;
+lv_obj_t *rescanPopupLabel = nullptr;
+lv_obj_t *rescanPopupDone = nullptr;
+lv_obj_t *rescanPopupConfirm = nullptr;
+lv_obj_t *rescanPopupCancel = nullptr;
+lv_group_t *rescanPopupGroup = nullptr;
+std::vector<std::pair<lv_indev_t *, lv_group_t *>> rescanPopupPreviousGroups;
+bool rescanInProgress = false;
+uint32_t rescanStartedAtMs = 0;
+#endif
+
+void updateQzssSettingsLabel()
+{
+    lv_label_set_text_fmt(qzssSettingsLabel, "QZSS: %s/%s", QzssDcr::isEnabled() ? "On" : "Off",
+                          QzssDcr::isForwardingEnabled() ? "On" : "Off");
+}
+
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+void closeRescanPopup()
+{
+    if (rescanPopup && !lv_obj_is_hidden(rescanPopup)) {
+        lv_obj_set_hidden(rescanPopup, true);
+        lv_obj_delete_async(rescanPopup);
+    }
+}
+
+void closeRescanPopupOnEscape(lv_event_t *event)
+{
+    if (lv_event_get_key(event) == LV_KEY_ESC)
+        closeRescanPopup();
+}
+
+void closeRescanPopupOnCancel(lv_event_t *)
+{
+    closeRescanPopup();
+}
+
+void deleteRescanPopupButton(lv_obj_t *&button)
+{
+    if (!button)
+        return;
+    lv_group_remove_obj(button);
+    lv_obj_delete_async(button);
+    button = nullptr;
+}
+
+void addRescanPopupDoneButton(const char *buttonText)
+{
+    if (rescanPopupDone) {
+        if (auto *label = lv_obj_get_child(rescanPopupDone, 0))
+            lv_label_set_text(label, buttonText);
+        lv_group_focus_obj(rescanPopupDone);
+        return;
+    }
+
+    rescanPopupDone = lv_button_create(rescanPopupPanel ? rescanPopupPanel : rescanPopup);
+    lv_obj_remove_flag(rescanPopupDone, LV_OBJ_FLAG_SCROLLABLE);
+    add_style_settings_button_style(rescanPopupDone);
+    lv_obj_set_size(rescanPopupDone, 88, 28);
+    lv_obj_align(rescanPopupDone, LV_ALIGN_BOTTOM_MID, 0, rescanPopupPanel ? 0 : -8);
+    auto *label = lv_label_create(rescanPopupDone);
+    lv_label_set_text(label, buttonText);
+    lv_obj_center(label);
+    lv_group_add_obj(rescanPopupGroup, rescanPopupDone);
+    lv_group_focus_obj(rescanPopupDone);
+    lv_obj_add_event_cb(rescanPopupDone, closeRescanPopupOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(rescanPopupDone, closeRescanPopupOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(rescanPopupDone, [](lv_event_t *) { closeRescanPopup(); }, LV_EVENT_CLICKED, nullptr);
+}
+
+void ensureRescanPopup()
+{
+    if (!rescanPopup) {
+        rescanPopupGroup = lv_group_create();
+        rescanPopup = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(rescanPopup);
+        lv_obj_set_size(rescanPopup, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_color(rescanPopup, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(rescanPopup, LV_OPA_60, LV_PART_MAIN);
+        lv_obj_add_flag(rescanPopup, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_scrollable(rescanPopup, false);
+
+        rescanPopupPanel = lv_obj_create(rescanPopup);
+        add_style_settings_panel_style(rescanPopupPanel);
+        auto *reference = objects.settings_screen_lock_panel;
+        lv_obj_set_style_border_width(rescanPopupPanel, lv_obj_get_style_border_width(reference, LV_PART_MAIN), LV_PART_MAIN);
+        lv_obj_set_style_border_color(rescanPopupPanel, lv_obj_get_style_border_color(reference, LV_PART_MAIN), LV_PART_MAIN);
+        lv_obj_set_style_radius(rescanPopupPanel, lv_obj_get_style_radius(reference, LV_PART_MAIN), LV_PART_MAIN);
+        lv_obj_set_style_pad_all(rescanPopupPanel, 10, LV_PART_MAIN);
+        lv_obj_set_size(rescanPopupPanel, 236, 156);
+        lv_obj_set_scrollable(rescanPopupPanel, false);
+        lv_obj_center(rescanPopupPanel);
+        lv_label_set_text(lv_label_create(rescanPopupPanel), "M10 reset");
+        rescanPopupLabel = lv_label_create(rescanPopupPanel);
+        lv_obj_set_width(rescanPopupLabel, 212);
+        lv_label_set_long_mode(rescanPopupLabel, LV_LABEL_LONG_WRAP);
+        lv_obj_align(rescanPopupLabel, LV_ALIGN_TOP_MID, 0, 26);
+
+        for (auto *input = lv_indev_get_next(nullptr); input; input = lv_indev_get_next(input)) {
+            const auto type = lv_indev_get_type(input);
+            if (type == LV_INDEV_TYPE_KEYPAD || type == LV_INDEV_TYPE_ENCODER) {
+                rescanPopupPreviousGroups.emplace_back(input, lv_indev_get_group(input));
+                lv_indev_set_group(input, rescanPopupGroup);
+            }
+        }
+        lv_obj_add_event_cb(rescanPopup, closeRescanPopupOnEscape, LV_EVENT_KEY, nullptr);
+        lv_obj_add_event_cb(rescanPopup, closeRescanPopupOnCancel, LV_EVENT_CANCEL, nullptr);
+        lv_obj_add_event_cb(
+            rescanPopup,
+            [](lv_event_t *) {
+                for (const auto &[input, group] : rescanPopupPreviousGroups) {
+                    lv_indev_set_group(input, group);
+                    if (group && lv_group_get_focused(group))
+                        lv_obj_add_state(lv_group_get_focused(group), LV_STATE_FOCUSED);
+                }
+                rescanPopupPreviousGroups.clear();
+                lv_group_delete(rescanPopupGroup);
+                rescanPopupGroup = nullptr;
+                rescanPopup = nullptr;
+                rescanPopupPanel = nullptr;
+                rescanPopupLabel = nullptr;
+                rescanPopupDone = nullptr;
+                rescanPopupConfirm = nullptr;
+                rescanPopupCancel = nullptr;
+            },
+            LV_EVENT_DELETE, nullptr);
+    }
+}
+
+void showRescanPopup(const char *text, bool searching)
+{
+    ensureRescanPopup();
+
+    lv_label_set_text(rescanPopupLabel, text);
+    deleteRescanPopupButton(rescanPopupConfirm);
+    deleteRescanPopupButton(rescanPopupCancel);
+    addRescanPopupDoneButton(searching ? "Close" : "Done");
+}
+
+void updateRescanButton()
+{
+    if (!qzssRescanButton)
+        return;
+
+    if (rescanInProgress)
+        lv_obj_add_state(qzssRescanButton, LV_STATE_DISABLED);
+    else
+        lv_obj_clear_state(qzssRescanButton, LV_STATE_DISABLED);
+    if (qzssRescanButtonLabel)
+        lv_label_set_text(qzssRescanButtonLabel, rescanInProgress ? "Searching M10..." : "Reset M10");
+}
+
+void updateRescanStatus()
+{
+    if (!rescanInProgress || !gps)
+        return;
+
+    const auto status = gps->getM10ResetStatus();
+    const bool timedOut = Throttle::hasElapsed(rescanStartedAtMs, 25000);
+    if ((status == GPS::M10ResetStatus::Requested || status == GPS::M10ResetStatus::Running) && !timedOut)
+        return;
+
+    rescanInProgress = false;
+    updateRescanButton();
+    if (!rescanPopup || lv_obj_is_hidden(rescanPopup))
+        return;
+
+    if (status == GPS::M10ResetStatus::Complete) {
+        showRescanPopup("", false);
+        lv_label_set_text_fmt(rescanPopupLabel, "M10 reset complete at %ld baud", static_cast<long>(gps->getDetectedBaud()));
+    } else {
+        const char *message = "M10 not found";
+        if (timedOut)
+            message = "M10 reset timed out";
+        else if (status == GPS::M10ResetStatus::Unavailable)
+            message = "GPS unavailable";
+        else if (status == GPS::M10ResetStatus::ResetFailed)
+            message = "M10 reset failed";
+        showRescanPopup(message, false);
+    }
+}
+
+void requestM10ResetFromSettings()
+{
+    const bool requested = gps && gps->requestM10Reset();
+    const auto status = gps ? gps->getM10ResetStatus() : GPS::M10ResetStatus::Unavailable;
+    if (requested || status == GPS::M10ResetStatus::Requested || status == GPS::M10ResetStatus::Running) {
+        rescanInProgress = true;
+        rescanStartedAtMs = Time::getMillis();
+        updateRescanButton();
+        showRescanPopup("Searching M10 baud rates...", true);
+        return;
+    }
+
+    const bool unavailable = status == GPS::M10ResetStatus::Unavailable;
+    showRescanPopup(unavailable ? "GPS unavailable" : "M10 reset unavailable", false);
+}
+
+void showM10ResetConfirmation()
+{
+    ensureRescanPopup();
+    lv_label_set_text(rescanPopupLabel, "Clear M10 settings and GNSS backup data? First fix may take longer.");
+    deleteRescanPopupButton(rescanPopupDone);
+    deleteRescanPopupButton(rescanPopupConfirm);
+    deleteRescanPopupButton(rescanPopupCancel);
+
+    lv_obj_t *buttonParent = rescanPopupPanel ? rescanPopupPanel : rescanPopup;
+    rescanPopupConfirm = lv_button_create(buttonParent);
+    lv_obj_remove_flag(rescanPopupConfirm, LV_OBJ_FLAG_SCROLLABLE);
+    add_style_settings_button_style(rescanPopupConfirm);
+    lv_obj_set_size(rescanPopupConfirm, 84, 28);
+    lv_obj_align(rescanPopupConfirm, LV_ALIGN_BOTTOM_MID, -48, rescanPopupPanel ? 0 : -8);
+    auto *resetLabel = lv_label_create(rescanPopupConfirm);
+    lv_label_set_text(resetLabel, "Reset");
+    lv_obj_center(resetLabel);
+    lv_group_add_obj(rescanPopupGroup, rescanPopupConfirm);
+    lv_obj_add_event_cb(rescanPopupConfirm, closeRescanPopupOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(rescanPopupConfirm, closeRescanPopupOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(
+        rescanPopupConfirm,
+        [](lv_event_t *) {
+            deleteRescanPopupButton(rescanPopupConfirm);
+            deleteRescanPopupButton(rescanPopupCancel);
+            requestM10ResetFromSettings();
+        },
+        LV_EVENT_CLICKED, nullptr);
+
+    rescanPopupCancel = lv_button_create(buttonParent);
+    lv_obj_remove_flag(rescanPopupCancel, LV_OBJ_FLAG_SCROLLABLE);
+    add_style_settings_button_style(rescanPopupCancel);
+    lv_obj_set_size(rescanPopupCancel, 84, 28);
+    lv_obj_align(rescanPopupCancel, LV_ALIGN_BOTTOM_MID, 48, rescanPopupPanel ? 0 : -8);
+    auto *cancelLabel = lv_label_create(rescanPopupCancel);
+    lv_label_set_text(cancelLabel, "Cancel");
+    lv_obj_center(cancelLabel);
+    lv_group_add_obj(rescanPopupGroup, rescanPopupCancel);
+    lv_obj_add_event_cb(rescanPopupCancel, closeRescanPopupOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(rescanPopupCancel, closeRescanPopupOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(rescanPopupCancel, closeRescanPopupOnCancel, LV_EVENT_CLICKED, nullptr);
+    lv_group_focus_obj(rescanPopupConfirm);
+}
+#endif
+
+void closeQzssDialog()
+{
+    if (qzssDialog)
+        lv_obj_delete_async(qzssDialog);
+}
+
+void closeQzssOnEscape(lv_event_t *event)
+{
+    if (lv_event_get_key(event) == LV_KEY_ESC)
+        closeQzssDialog();
+}
+
+void closeQzssOnCancel(lv_event_t *)
+{
+    closeQzssDialog();
+}
+
+void addQzssSwitch(lv_obj_t *panel, const char *text, int y, bool reception)
+{
+    auto *label = lv_label_create(panel);
+    lv_label_set_text(label, text);
+    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, y + 4);
+
+    auto *toggle = lv_switch_create(panel);
+    lv_obj_set_size(toggle, 50, 25);
+    lv_obj_align(toggle, LV_ALIGN_TOP_RIGHT, 0, y);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(0xb4b4b4), LV_PART_MAIN);
+    lv_obj_set_style_border_width(toggle, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(toggle, lv_color_hex(0x606060), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(toggle, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(0x67ea94), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_state(toggle, LV_STATE_CHECKED, reception ? QzssDcr::isEnabled() : QzssDcr::isForwardingEnabled());
+    lv_obj_remove_flag(toggle, LV_OBJ_FLAG_SCROLLABLE);
+    lv_group_add_obj(qzssGroup, toggle);
+    lv_obj_add_event_cb(toggle, closeQzssOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(toggle, closeQzssOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(
+        toggle,
+        [](lv_event_t *event) {
+            auto *target = lv_event_get_target_obj(event);
+            const bool enabled = lv_obj_has_state(target, LV_STATE_CHECKED);
+            if (lv_event_get_user_data(event)) {
+                QzssDcr::setReceptionEnabled(enabled);
+                lv_obj_set_state(target, LV_STATE_CHECKED, QzssDcr::isEnabled());
+            } else {
+                QzssDcr::setForwardingEnabled(enabled);
+                lv_obj_set_state(target, LV_STATE_CHECKED, QzssDcr::isForwardingEnabled());
+            }
+            updateQzssSettingsLabel();
+        },
+        LV_EVENT_VALUE_CHANGED, reception ? toggle : nullptr);
+}
+
+void openQzssSettings(lv_event_t *event)
+{
+    lv_event_stop_processing(event);
+    if (qzssDialog)
+        return;
+
+    qzssGroup = lv_group_create();
+    qzssDialog = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(qzssDialog);
+    lv_obj_set_size(qzssDialog, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(qzssDialog, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(qzssDialog, LV_OPA_60, LV_PART_MAIN);
+    lv_obj_set_scrollable(qzssDialog, false);
+
+    auto *panel = lv_obj_create(qzssDialog);
+    add_style_settings_panel_style(panel);
+    auto *reference = objects.settings_screen_lock_panel;
+    lv_obj_set_style_border_width(panel, lv_obj_get_style_border_width(reference, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_border_color(panel, lv_obj_get_style_border_color(reference, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_radius(panel, lv_obj_get_style_radius(reference, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_pad_all(panel, 10, LV_PART_MAIN);
+    lv_obj_set_size(panel, 228, 190);
+    lv_obj_set_scrollable(panel, false);
+    lv_obj_center(panel);
+    lv_label_set_text(lv_label_create(panel), "QZSS");
+    addQzssSwitch(panel, "L1S Reception", 25, true);
+    addQzssSwitch(panel, "LoRa Forwarding", 60, false);
+
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+    qzssRescanButton = lv_button_create(panel);
+    lv_obj_remove_flag(qzssRescanButton, LV_OBJ_FLAG_SCROLLABLE);
+    add_style_settings_button_style(qzssRescanButton);
+    lv_obj_set_style_shadow_width(qzssRescanButton, 0, LV_PART_MAIN);
+    lv_obj_set_size(qzssRescanButton, LV_SIZE_CONTENT, 28);
+    lv_obj_align(qzssRescanButton, LV_ALIGN_BOTTOM_MID, 0, -35);
+    qzssRescanButtonLabel = lv_label_create(qzssRescanButton);
+    updateRescanButton();
+    lv_obj_center(qzssRescanButtonLabel);
+    lv_group_add_obj(qzssGroup, qzssRescanButton);
+    lv_obj_add_event_cb(qzssRescanButton, closeQzssOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(qzssRescanButton, closeQzssOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(qzssRescanButton, [](lv_event_t *) { showM10ResetConfirmation(); }, LV_EVENT_CLICKED, nullptr);
+#endif
+
+    auto *back = lv_button_create(panel);
+    lv_obj_remove_flag(back, LV_OBJ_FLAG_SCROLLABLE);
+    add_style_settings_button_style(back);
+    lv_obj_set_style_shadow_width(back, 0, LV_PART_MAIN);
+    lv_obj_set_size(back, 80, 28);
+    lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto *backLabel = lv_label_create(back);
+    lv_label_set_text(backLabel, "Back");
+    lv_obj_center(backLabel);
+    lv_group_add_obj(qzssGroup, back);
+    lv_obj_add_event_cb(back, closeQzssOnEscape, LV_EVENT_KEY, nullptr);
+    lv_obj_add_event_cb(back, closeQzssOnCancel, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_event_cb(back, closeQzssOnCancel, LV_EVENT_CLICKED, nullptr);
+
+    for (auto *input = lv_indev_get_next(nullptr); input; input = lv_indev_get_next(input)) {
+        const auto type = lv_indev_get_type(input);
+        if (type == LV_INDEV_TYPE_KEYPAD || type == LV_INDEV_TYPE_ENCODER) {
+            qzssPreviousGroups.emplace_back(input, lv_indev_get_group(input));
+            lv_indev_set_group(input, qzssGroup);
+        }
+    }
+    lv_obj_add_event_cb(
+        qzssDialog,
+        [](lv_event_t *) {
+            for (const auto &[input, group] : qzssPreviousGroups) {
+                lv_indev_set_group(input, group);
+                if (group && lv_group_get_focused(group))
+                    lv_obj_add_state(lv_group_get_focused(group), LV_STATE_FOCUSED);
+            }
+            qzssPreviousGroups.clear();
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+            qzssRescanButton = nullptr;
+            qzssRescanButtonLabel = nullptr;
+#endif
+            lv_group_delete(qzssGroup);
+            qzssGroup = nullptr;
+            qzssDialog = nullptr;
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+void addQzssSettings()
+{
+    static bool added = false;
+    if (added || !objects.basic_settings_reset_button || !objects.home_location_button || !objects.settings_screen_lock_panel)
+        return;
+    auto *reset = objects.basic_settings_reset_button;
+    auto *group = lv_obj_get_group(reset);
+    if (!group)
+        return;
+#if defined(T_DECK)
+    // Keep the bottom action row close to the timezone picker.
+    lv_obj_set_height(objects.settings_timezone, 160);
+#endif
+    added = true;
+
+    auto *button = lv_button_create(lv_obj_get_parent(reset));
+    lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(button, 0, 0);
+    lv_obj_set_size(button, LV_PCT(95), 30);
+    lv_obj_set_event_bubble(button, true);
+    lv_obj_set_scroll_on_focus(button, true);
+    lv_obj_set_scroll_with_arrow(button, false);
+    add_style_settings_button_style(button);
+    lv_obj_set_style_align(button, LV_ALIGN_TOP_MID, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(button, lv_color_hex(0x4db270), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(button, lv_color_hex(0x015114), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_move_to_index(button, lv_obj_get_index(reset));
+
+    auto *focused = lv_group_get_focused(group);
+    lv_group_add_obj(group, button);
+    for (uint32_t i = lv_group_get_obj_count(group) - 1; i > 0; --i) {
+        auto *previous = lv_group_get_obj_by_index(group, i - 1);
+        lv_group_swap_obj(button, previous);
+        if (previous == reset)
+            break;
+    }
+    if (focused)
+        lv_group_focus_obj(focused);
+
+    qzssSettingsLabel = lv_label_create(button);
+    updateQzssSettingsLabel();
+    lv_obj_set_width(qzssSettingsLabel, LV_PCT(100));
+    lv_label_set_long_mode(qzssSettingsLabel, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(qzssSettingsLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_center(qzssSettingsLabel);
+    lv_obj_add_event_cb(button, openQzssSettings, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(objects.home_location_button, openQzssSettings,
+                        static_cast<lv_event_code_t>(LV_EVENT_SHORT_CLICKED | LV_EVENT_PREPROCESS), nullptr);
+}
+} // namespace
+#endif
 
 #if HAS_MUI_MIRROR
 namespace graphics
@@ -396,8 +860,26 @@ void tft_task_handler(void *param = nullptr)
     while (true) {
         // No lock held here on purpose - device-ui guards its own SPI access.
         deviceScreen->task_handler();
+#if defined(HAS_QZSS_DCR)
+        addQzssSettings();
+#if defined(T_DECK) || defined(T_LORA_PAGER)
+        updateRescanStatus();
+#endif
+#endif
         deviceScreen->sleep();
     }
+}
+
+void startTftTask(void)
+{
+    if (!deviceScreen)
+        return;
+
+#if defined(ARCH_ESP32)
+    xTaskCreatePinnedToCore(tft_task_handler, "tft", TFT_TASK_STACK_SIZE, NULL, 1, NULL, 0);
+#elif defined(ARCH_PORTDUINO)
+    std::thread *tft_task = new std::thread([] { tft_task_handler(); });
+#endif
 }
 
 void tftSetup(void)
@@ -497,6 +979,12 @@ void tftSetup(void)
 #endif
 
     if (deviceScreen) {
+#if defined(T_LORA_PAGER)
+        if (auto *displayDriver = deviceScreen->getDisplayDriver()) {
+            // Paint the boot screen immediately without starting input polling during early I2C init.
+            lv_refr_now(displayDriver->getDisplay());
+        }
+#endif
 #if HAS_MUI_MIRROR
         // LVGL is up and the UI task has not started, which DisplayMirror::start needs
         DisplayMirror::start(deviceScreen->getDisplayDriver());
@@ -519,11 +1007,11 @@ void tftSetup(void)
         }
         tftSleepObserver->observe(&notifyLightSleep);
         endSleepObserver->observe(&notifyLightSleepEnd);
-        xTaskCreatePinnedToCore(tft_task_handler, "tft", TFT_TASK_STACK_SIZE, NULL, 1, NULL, 0);
-#elif defined(ARCH_PORTDUINO)
-        std::thread *tft_task = new std::thread([] { tft_task_handler(); });
 #endif
     }
+#if !defined(T_LORA_PAGER)
+    startTftTask();
+#endif
 }
 
 #endif

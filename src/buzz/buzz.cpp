@@ -95,14 +95,7 @@ void playTonesRTTTL(const ToneDuration *tone_durations, int size)
         snprintf(noteStr, sizeof(noteStr), "%s%d%s", i ? "," : "", dur, note);
         strncat(rtttl, noteStr, sizeof(rtttl) - strlen(rtttl) - 1);
     }
-    // trailing rest flushes the last note out of the I2S DMA buffer before teardown
-    strncat(rtttl, ",32p", sizeof(rtttl) - strlen(rtttl) - 1);
-
-    audioThread->beginRttl(rtttl, strlen(rtttl));
-    while (audioThread->isPlaying()) {
-        delay(10);
-    }
-    audioThread->stop(); // release I2S so the amp goes silent instead of looping the last buffer
+    audioThread->playRttlBlocking(rtttl, strlen(rtttl));
 }
 #endif
 
@@ -196,6 +189,9 @@ void playGPSDisableBeep()
 
 void playStartMelody()
 {
+    if (!moduleConfig.external_notification.alert_message_buzzer)
+        return;
+
     ToneDuration melody[] = {{NOTE_FS3, DURATION_1_8}, {NOTE_AS3, DURATION_1_8}, {NOTE_CS4, DURATION_1_4}};
     playTones(melody, sizeof(melody) / sizeof(ToneDuration));
 }
