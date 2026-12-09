@@ -146,6 +146,19 @@ int MeshService::handleFromRadio(const meshtastic_MeshPacket *mp)
 /// Do idle processing (mostly processing messages which have been queued from the radio)
 void MeshService::loop()
 {
+#ifdef TRACKER_T1000_E
+    // Drive L1S active-reception diagnostics from the main loop too: the
+    // GPS thread may be disabled/sleeping for the whole 60 s window, and
+    // AdminModule only ticks once at save time. tick() self-throttles
+    // status posts (10 s active / 60 s normal).
+    {
+        static uint32_t lastL1sTickMs = 0;
+        if (millis() - lastL1sTickMs >= 1000) {
+            lastL1sTickMs = millis();
+            l1sTick();
+        }
+    }
+#endif
     if (lastQueueStatus.free == 0) { // check if there is now free space in TX queue
         meshtastic_QueueStatus qs = router->getQueueStatus();
         if (qs.free != lastQueueStatus.free)

@@ -9,6 +9,7 @@
 #include "PowerFSM.h"
 #include "SPILock.h"
 #include "UptimeClock.h"
+#include "gps/GPS.h"
 #include "gps/RTC.h"
 #include "graphics/ScreenMirror.h"
 #include "input/InputBroker.h"
@@ -976,7 +977,30 @@ void AdminModule::handleSetConfig(const meshtastic_Config &c, bool fromOthers)
             nodeDB->clearLocalPosition();
             saveChanges(SEGMENT_NODEDATABASE | SEGMENT_CONFIG, false);
         }
+#ifdef TRACKER_T1000_E
+        // T1000-E L1S settings ride in gps_attempt_time (magic 0x4C53xxxx)
+        // and gps_update_interval, sent by the settings app on every save
+        // and on the active-reception trigger. Rebooting for those drops
+        // BLE and kills the 60 s diagnostic window before it can report,
+        // so apply them live when nothing else in Position changed.
+        {
+            meshtastic_Config_PositionConfig before = config.position;
+            meshtastic_Config_PositionConfig after = c.payload_variant.position;
+            before.gps_attempt_time = after.gps_attempt_time = 0;
+            before.gps_update_interval = after.gps_update_interval = 0;
+            if (memcmp(&before, &after, sizeof(before)) == 0)
+                requiresReboot = false;
+        }
+#endif
         config.position = c.payload_variant.position;
+#ifdef TRACKER_T1000_E
+        // Consume the active-reception trigger and emit diagnostics
+        // now, while the settings app is still connected, instead of
+        // waiting for the GPS thread to wake (it may be disabled or
+        // sleeping for the whole 60 s window).
+        l1sConfigAck();
+        l1sTick();
+#endif
 
         // Save nodedb as well in case we got a fixed position packet
         break;
