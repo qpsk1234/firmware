@@ -23,11 +23,27 @@ struct SatelliteReceptionStatus {
     bool hasL1S;
 };
 
-bool setupChannel();
+// Create the QZSS-DCR channel only once reception is turned on with the
+// on-screen toggle (screen devices). T1000-E never creates it.
+void ensureChannelIfEnabled();
 void begin();
 bool isEnabled();
 bool isForwardingEnabled();
 bool setForwardingEnabled(bool enabled);
+#ifdef TRACKER_T1000_E
+// T1000-E only: settings-app (t1000e-l1s-tool) posting control. The T1000-E
+// has no screen, so enabling L1S in the settings app also enables posting
+// to the app-selected channel (channel >= 0; -1 = none selected, so no
+// LoRa posting and no QZSS-DCR creation), and dedupBypass reposts duplicates
+// (settings-app Debug mode). Screen devices do not have this API: there,
+// posting is enabled only by the original on-screen forwarding toggle
+// (default off).
+void setT1000ePosting(int channel, bool forwarding, bool dedupBypass);
+// T1000-E only: clear the persistent dedup (recent-message) cache at the
+// settings app's request and flush it to storage immediately, so already
+// seen alerts can be posted again. Returns false if not initialised yet.
+bool resetDedupCache();
+#endif
 bool isMeshText(const _meshtastic_MeshPacket &packet);
 void handleMeshText(const _meshtastic_MeshPacket &packet);
 bool isUbloxM10Detected();

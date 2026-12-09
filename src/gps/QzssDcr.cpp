@@ -137,8 +137,28 @@ uint32_t lastNodeHeardUpdateMs = 0;
 bool hasNodeHeardUpdate = false;
 
 uint8_t channelIndex = NO_CHANNEL;
-std::atomic<bool> enabled{true};
+// Reception enable. Default off: screen devices enable it from the
+// on-screen toggle (persisted in the settings file, so existing users
+// who already enabled it keep their setting). On T1000-E the settings
+// app L1S enable doubles as reception enable (see receptionEnabled()).
+std::atomic<bool> enabled{false};
 std::atomic<bool> forwardingEnabled{false};
+// T1000-E only: settings-app (t1000e-l1s-tool) posting control. These are
+// never set on screen devices, where the original on-screen forwarding
+// toggle (forwardingEnabled, default off, persisted) alone decides.
+#ifdef TRACKER_T1000_E
+std::atomic<int> t1000ePostingChannel{-1};
+std::atomic<bool> t1000eForwarding{false};
+std::atomic<bool> t1000eDedupBypass{false};
+#endif
+bool receptionEnabled()
+{
+#ifdef TRACKER_T1000_E
+    return enabled.load() || t1000eForwarding.load();
+#else
+    return enabled.load();
+#endif
+}
 std::atomic<bool> cancelForwarding{false};
 std::atomic<bool> m10Detected{false};
 std::atomic<bool> settingsLoaded{false};
@@ -3073,9 +3093,34 @@ std::atomic<TxResult> txResult{TxResult::Pending};
 uint32_t queuedAt = 0;
 bool historyRestored = false;
 
+uint8_t effectiveChannel();
+
 bool canForward()
 {
+#ifdef TRACKER_T1000_E
+    // T1000-E never posts to a shared/auto-created channel: without a valid
+    // settings-app posting channel there is no LoRa posting at all.
+    return receptionEnabled() && t1000eForwarding.load() && effectiveChannel() != NO_CHANNEL && !cancelForwarding.load();
+#else
     return enabled.load() && forwardingEnabled.load() && !cancelForwarding.load();
+#endif
+}
+
+// Channel that decoded reports are posted to. On T1000-E this is only the
+// settings-app choice: no valid app channel means NO_CHANNEL (local display
+// only, no LoRa posting, and QZSS-DCR is never created or used as fallback).
+// Screen devices keep the original QZSS-DCR channel behaviour.
+uint8_t effectiveChannel()
+{
+#ifdef TRACKER_T1000_E
+    const int appChannel = t1000ePostingChannel.load();
+    if (appChannel > 0 && appChannel < channelFile.channels_count &&
+        channels.getByIndex(appChannel).role == meshtastic_Channel_Role_SECONDARY)
+        return static_cast<uint8_t>(appChannel);
+    return NO_CHANNEL;
+#else
+    return channelIndex;
+#endif
 }
 
 bool isQzssChannel(uint8_t index)
@@ -3278,7 +3323,7 @@ int32_t ForwardingThread::runOnce()
         }
     }
 
-    if (cancelForwarding.exchange(false) || !canForward() || !isQzssChannel(channelIndex)) {
+    if (cancelForwarding.exchange(false) || !canForward() || effectiveChannel() == NO_CHANNEL) {
         if (const auto id = queuedPacket.exchange(0)) {
             if (txResult.load() == TxResult::Sent && !pendingReports.empty() &&
                 pendingReports.front().nextPart + 1 == pendingReports.front().parts.size()) {
@@ -3341,8 +3386,13 @@ int32_t ForwardingThread::runOnce()
 
     const auto &report = pendingReports.front();
     if (auto *packet = router->allocForSending()) {
-        packet->channel = channelIndex;
-        packet->hop_limit = 0;
+        packet->channel = effectiveChannel();
+        // Settings-app mode posts like the original l1s-t1000e firmware
+        // (normal hop limit); QzssDcr forwarding alone stays hop_limit 0.
+#ifdef TRACKER_T1000_E
+        if (!t1000eForwarding.load())
+#endif
+            packet->hop_limit = 0;
         packet->want_ack = false;
         packet->decoded.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
         const auto &text = report.parts[report.nextPart];
@@ -3442,14 +3492,24 @@ void publishFrame(const uint8_t *payload)
     if (messageType == 44 && isDcxNullMessage(frame))
         return;
 
-    const bool canPublish = chatBuffers && channelIndex != NO_CHANNEL && router && service;
+    const uint8_t postChannel = effectiveChannel();
+    // Without a posting channel (T1000-E with none selected in the settings
+    // app) still decode and show locally on the primary channel via
+    // sendToPhone only; canForward() keeps it off LoRa.
+    const uint8_t displayChannel = postChannel == NO_CHANNEL ? 0 : postChannel;
+    const bool canPublish = chatBuffers && router && service;
     if (!canPublish)
         return;
 
     restoreChatHistory();
     const uint64_t satelliteId = reportId(frame);
     const auto shouldForward = [](const RecentMtFrame &report) {
-        return canForward() && !report.onLoRa &&
+        return canForward() &&
+#ifdef TRACKER_T1000_E
+               (t1000eDedupBypass.load() || !report.onLoRa) &&
+#else
+               !report.onLoRa &&
+#endif
                std::none_of(pendingReports.begin(), pendingReports.end(),
                             [&](const auto &pending) { return pending.id == report.fingerprint; });
     };
@@ -3457,7 +3517,11 @@ void publishFrame(const uint8_t *payload)
     const auto cached = std::find_if(recentMtFrames.begin(), recentMtFrames.end(), [satelliteId](const RecentMtFrame &entry) {
         return entry.used && entry.hasSatelliteId && entry.satelliteId == satelliteId;
     });
+    #ifdef TRACKER_T1000_E
+    if (cached != recentMtFrames.end() && !t1000eDedupBypass.load()) {
+#else
     if (cached != recentMtFrames.end()) {
+#endif
         if (cached->displayComplete && !shouldForward(*cached))
             return;
     }
@@ -3481,6 +3545,14 @@ void publishFrame(const uint8_t *payload)
         recentCacheDirty.store(true);
     }
 
+#ifdef TRACKER_T1000_E
+    if (t1000eDedupBypass.load()) {
+        // Settings-app Debug: show and repost every reception, duplicates included.
+        report.displayedParts = 0;
+        report.displayComplete = false;
+        report.onLoRa = false;
+    }
+#endif
     const bool firstDisplay = report.displayedParts == 0;
     bool displayed = false;
 
@@ -3488,7 +3560,7 @@ void publishFrame(const uint8_t *payload)
         const auto mask = partBit(i + 1);
         if (!report.displayComplete && !(report.displayedParts & mask) &&
             publishChat({messages.text[i], messages.length[i]}, qzssNodeRegistered ? MICHIBIKI_NODE_NUM : nodeDB->getNodeNum(),
-                        channelIndex, false)) {
+                        displayChannel, false)) {
             report.displayedParts |= mask;
             recentCacheDirty.store(true);
             displayed = true;
@@ -3499,7 +3571,7 @@ void publishFrame(const uint8_t *payload)
         recentCacheDirty.store(true);
     report.displayComplete |= displayComplete;
     if (firstDisplay && displayed) {
-        wakeScreenForAlert(channelIndex);
+        wakeScreenForAlert(displayChannel);
         if (externalNotificationModule)
             externalNotificationModule->startNotification();
     }
@@ -3564,9 +3636,12 @@ void processUbxMessage()
 }
 } // namespace
 
+bool setupChannel(bool createIfMissing);
+
 void begin()
 {
-    setupChannel();
+    setupChannel(false);
+    ensureChannelIfEnabled();
     if (!chatBuffers) {
 #if defined(ARCH_ESP32) && defined(BOARD_HAS_PSRAM)
         if (auto *memory = ps_malloc(sizeof(ChatBuffers)))
@@ -3592,7 +3667,7 @@ bool isMeshText(const meshtastic_MeshPacket &packet)
 {
     if (!chatBuffers || packet.which_payload_variant != meshtastic_MeshPacket_decoded_tag ||
         packet.decoded.portnum != meshtastic_PortNum_TEXT_MESSAGE_APP || !isBroadcast(packet.to) ||
-        !isQzssChannel(packet.channel))
+        !(isQzssChannel(packet.channel) || packet.channel == effectiveChannel()))
         return false;
     const auto &payload = packet.decoded.payload;
     ChatPart part;
@@ -3672,17 +3747,23 @@ void handleMeshText(const meshtastic_MeshPacket &packet)
     wakeForwarding();
 }
 
-bool setupChannel()
+// Locate the QZSS-DCR channel, creating it only when createIfMissing.
+// Creation is gated on the user turning reception on (screen toggle on
+// screen devices, settings-app L1S enable on T1000-E); while off, boot
+// must not create the channel. An existing channel is never deleted.
+bool setupChannel(bool createIfMissing)
 {
     loadSettings();
     if (channelFile.channels_count == 0)
         return false;
+    if (channelIndex != NO_CHANNEL)
+        return true;
 
     for (ChannelIndex i = 0; i < channelFile.channels_count; ++i) {
         meshtastic_Channel &channel = channels.getByIndex(i);
         if (channel.has_settings && std::strcmp(channel.settings.name, CHANNEL_NAME) == 0) {
             channelIndex = i;
-            if (channel.role == meshtastic_Channel_Role_DISABLED) {
+            if (createIfMissing && channel.role == meshtastic_Channel_Role_DISABLED) {
                 channel.role = meshtastic_Channel_Role_SECONDARY;
                 channels.onConfigChanged();
                 nodeDB->saveToDisk(SEGMENT_CHANNELS);
@@ -3690,6 +3771,9 @@ bool setupChannel()
             return true;
         }
     }
+
+    if (!createIfMissing)
+        return false;
 
     for (ChannelIndex i = 0; i < channelFile.channels_count; ++i) {
         meshtastic_Channel &channel = channels.getByIndex(i);
@@ -3711,6 +3795,21 @@ bool setupChannel()
 
     LOG_WARN("No unused channel for QZSS DCR messages");
     return false;
+}
+
+// Create the QZSS-DCR channel once reception is turned on on screen
+// devices. T1000-E never creates it: many nodes posting L1S reports to one
+// shared channel is not wanted there, so posting goes only to the channel
+// selected in the settings app (none selected = no LoRa posting).
+void ensureChannelIfEnabled()
+{
+#ifdef TRACKER_T1000_E
+    return;
+#else
+    if (!receptionEnabled() || channelIndex != NO_CHANNEL)
+        return;
+    setupChannel(true);
+#endif
 }
 
 bool isEnabled()
@@ -3895,6 +3994,8 @@ bool setEnabled(bool value)
     }
     if (!value)
         cancelForwarding.store(true);
+    else
+        ensureChannelIfEnabled();
     hasCapturedSatellite.store(false);
     hasSatelliteReport.store(false);
     for (auto &satellite : qzssSatelliteData)
@@ -3927,6 +4028,28 @@ bool setForwardingEnabled(bool value)
     return true;
 }
 
+#ifdef TRACKER_T1000_E
+void setT1000ePosting(int channel, bool forwarding, bool dedupBypass)
+{
+    t1000ePostingChannel.store(channel);
+    t1000eForwarding.store(forwarding);
+    t1000eDedupBypass.store(dedupBypass);
+    // No ensureChannelIfEnabled() here: T1000-E never creates QZSS-DCR.
+}
+
+bool resetDedupCache()
+{
+    if (!chatBuffers)
+        return false;
+    clearRecentCache();
+    // Flush now instead of waiting for the periodic throttle, so the
+    // reset survives a reboot right after the button press.
+    recentCacheFlushTimerStarted.store(true);
+    lastRecentCacheFlushCheckMs.store(Time::getMillis() - RECENT_CACHE_FLUSH_INTERVAL_MS - 1);
+    return saveRecentCache();
+}
+#endif
+
 void reset()
 {
     parser.reset();
@@ -3942,7 +4065,7 @@ bool beginReceiveBatch()
 {
     if (parserResetPending.exchange(false))
         parser.reset();
-    return enabled.load();
+    return receptionEnabled();
 }
 
 bool consumeByte(uint8_t byte)
@@ -4001,7 +4124,7 @@ bool consumeByte(uint8_t byte)
         else if (parser.receivedChecksumA != parser.checksumA || byte != parser.checksumB) {
             if (parser.messageClass == 0x02 && parser.messageId == 0x13)
                 ++sfrbxChecksumErrors;
-        } else if (enabled.load()) {
+        } else if (receptionEnabled()) {
             processUbxMessage();
         }
         parser.reset();
