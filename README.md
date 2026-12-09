@@ -1,3 +1,103 @@
+# QZSS みちびき L1S 対応 Fork（l1s-develop）
+
+このブランチ `l1s-develop` は、[meshtastic/firmware](https://github.com/meshtastic/firmware)
+の公式 `develop` をベースに、t-miura 氏の `test/jp-tester-261209` と、
+QZSS L1S デコーダ（`QzssDcr.cpp`＋コード表）を含む
+`test/jp-tester-261202-QZSS-DCR` を merge した Fork です。日本語展開・
+重複排除・投稿は QzssDcr 側に寄せています（コード表の MIT ライセンス
+表記は `src/gps/QzssDcrCodeTables.LICENSE` を参照）。
+
+SenseCAP T1000-E 向け受信部（AG3335M の PAIR 制御、フレーム2017解析、
+間欠受信、`gps_attempt_time` マジック値による設定受け口、L1SSTAT
+デバッグログ）は自前実装で、タグ `v2.8.2.d5f1619` ベースの
+`l1s-t1000e` ブランチから移植したものです。212ビットの L1S データから
+250ビットフレームを復元し、u-blox RXM-SFRBX 形式に合成して QzssDcr へ
+渡します。
+
+投稿の有効化は機種で分かれます。画面のある機種では、QzssDcr の元の実装通り
+画面UIトグルで有効化し、受信・投稿とも既定はOFFです（画面で受信を有効化するまでは
+受信・デコード・ローカル表示も行われません。既に有効化して保存済みの設定は保持されます）。画面のない T1000-E では、
+`l1s-t1000e` の元の設計通り、設定アプリ（t1000e-l1s-tool）で L1S を有効化
+すると投稿も有効になり、投稿先は設定アプリで指定したセカンダリチャネルです。
+指定が無い／無効な場合は LoRa へ投稿せず、ローカル表示のみです。
+T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノードが同じ
+チャネルへ L1S を投稿する必要はないため）。画面のある機種では元の実装通り、
+画面で受信を有効化したときに `QZSS-DCR` チャネルが作成されます。Debug（重複排除の無効化）も設定アプリの指定が QzssDcr 側の
+重複排除に効きます。
+
+以下、Meshtastic 公式 README の前に、この Fork の対応内容と設定方法を
+記載します。
+
+## 対応内容の概要
+
+- T1000-E 内蔵 GNSS モジュール AG3335M へ PAIR コマンドを送り、QZSS 追尾と
+  SLAS を有効化（PAIR066 / PAIR400 / PAIR420、PAIR513 で NVRAM 保存）
+- GNSS モジュールが出力するバイナリフレーム 2017 を解析し、L1S データ
+  フィールド（212 ビット）を取り出す
+- 受信した災危通報（MT43）・DCX（MT44）を日本語に展開し、設定アプリで
+  指定したセカンダリチャネルへ投稿（未指定時は投稿せずローカル表示のみ）。
+  長文は QzssDcr が分割して送信
+- 間欠受信／常時受信のスケジューリング（USB 給電中は常時、など）
+- 同一内容の重複排除（QzssDcr の永続キャッシュ）
+- Debug フラグ（重複排除の無効化）と能動的受信（60 秒枠の即時受信）
+
+受信状態（L1SSTAT）はチャネルへ投稿せず、デバッグログ（LogRadio）へ出力します。出力はGPSスレッドが動いている間（受信枠の中や常時受信時）に約1分ごとで、GPS更新間隔を長くして間欠受信にしている間は、受信枠の外では出力されません。
+
+## L1S の設定方法
+
+設定アプリのリポジトリ：[qpsk1234/t1000e-l1s-tool](https://github.com/qpsk1234/t1000e-l1s-tool)
+
+L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用の設定アプリ
+（T1000-E L1S 設定アプリ）で行う想定**です。
+
+- 設定アプリ APK: [docs/T1000eL1sTool-v2.0.apk](docs/T1000eL1sTool-v2.0.apk)
+- 設定アプリで、L1S 受信の有効／無効、USB 給電中常時受信、L1S 監視間隔、
+  GPS 監視間隔、投稿先チャネル、能動的受信、Debug を設定・確認できます
+- 通常の Meshtastic 利用（メッセージ送受信など）は公式アプリを使ってください。
+  BLE 接続は 1 アプリずつなので、設定アプリと公式アプリは同時接続できません
+
+設定値は本体フラッシュの Meshtastic 設定領域に保存されます
+（`PositionConfig.gps_attempt_time` のマジック値 `0x4C53xxxx` と
+`gps_update_interval`）。アプリ側には保存されません。
+
+## T1000-E 向けビルドで対象となる source
+
+L1S 対応の変更は以下のファイルに集約されています（すべて
+`#ifdef TRACKER_T1000_E` で囲まれ、他機種のビルドには影響しません）。
+
+| パス | 役割 |
+|---|---|
+| `src/gps/GPS.cpp` | 既存 GPS 処理への差し込み（PAIR 有効化の送信、受信スケジューリング、バイナリフレームの取り込み） |
+| `src/gps/L1s.h` | L1S 設定の解釈、受信状態管理、チャネル投稿、分割送信キュー、重複排除、L1SSTAT 出力 |
+| `src/gps/L1sParser.h` | バイナリフレーム 2017 のパーサ |
+| `src/gps/L1sText.h` | 災危通報の日本語展開（コード表と文生成、UTC→JST 変換） |
+| `L1S-CHANGES.md` | 変更内容の詳細まとめ |
+| `android-l1s-full.patch` | Meshtastic-Android へ L1S 表示機能を足す場合のパッチ（参考） |
+
+詳細は [L1S-CHANGES.md](L1S-CHANGES.md) を参照してください。
+
+## ビルド方法
+
+PlatformIO を使います。
+
+```bash
+pio run -e tracker-t1000-e
+```
+
+生成物は `.pio/build/tracker-t1000-e/` 配下の
+`firmware-tracker-t1000-e-*.uf2` です。
+
+書き込みは、T1000-E を UF2 ブートローダーモードにして PC に接続し、
+表示されるドライブへ `.uf2` ファイルをコピーする方法が一般的です
+（Meshtastic 公式の書き込み手順も参照してください）。
+
+## 注意
+
+- 対象機種は SenseCAP T1000-E（Meshtastic 版）のみです
+- 技適の証明範囲と JP リージョン運用の関係は、各自で確認してください
+
+---
+
 <div align="center" markdown="1">
 
 <img src=".github/meshtastic_logo.png" alt="Meshtastic Logo" width="80"/>
