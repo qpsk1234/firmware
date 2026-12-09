@@ -118,6 +118,11 @@ class GPS : private concurrency::OSThread
     GpioVirtPin *enablePin = NULL;
 
     virtual ~GPS();
+#ifdef TRACKER_T1000_E
+    // Re-enable the GPS thread and run it now (active-reception window
+    // must not depend on a thread that disable() may have stopped).
+    void wakeThread() { enabled = true; setIntervalFromNow(0); }
+#endif
 
     /** We will notify this observable anytime GPS state has changed meaningfully */
     Observable<const meshtastic::GPSStatus *> newStatus;
@@ -419,4 +424,11 @@ class GPS : private concurrency::OSThread
 };
 
 extern std::unique_ptr<GPS> gps;
+#ifdef TRACKER_T1000_E
+// Run the L1S tick (trigger consumption + diagnostics) immediately,
+// e.g. right after the settings app saves Position config, without
+// waiting for the GPS thread (which may be disabled/sleeping).
+void l1sTick();
+void l1sConfigAck();
+#endif
 #endif // Exclude GPS
