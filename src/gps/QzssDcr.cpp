@@ -1704,7 +1704,12 @@ class DcrChat
         return appendText(std::string_view(line, length));
     }
 
-    bool appendText(std::string_view text, bool keepTogether = false)
+    // One item per line (issued time, warning headings, region names):
+    // a space-joined paragraph is hard to scan in the chat view.
+    // 1項目1行で出す（発表時刻・警報見出し・地域名）。
+    bool appendLine(std::string_view text) { return appendText(text, true, '\n'); }
+
+    bool appendText(std::string_view text, bool keepTogether = false, char separator = ' ')
     {
         constexpr std::string_view FULLWIDTH_SPACE = "　";
         constexpr std::string_view IDEOGRAPHIC_COMMA = "、";
@@ -1759,7 +1764,7 @@ class DcrChat
 
             char *tail = messages.text[index] + used;
             if (hasBody)
-                *tail++ = ' ';
+                *tail++ = separator;
             std::memcpy(tail, text.data(), length);
             tail[length] = '\0';
             messages.length[index] += static_cast<uint16_t>(length + hasBody);
@@ -1851,9 +1856,19 @@ template <typename Select> bool appendQzssRegions(DcrChat &chat, const char *pre
 
 template <typename Select> bool appendDcrRegions(DcrChat &chat, const char *prefix, DcrCode table, unsigned count, Select select)
 {
-    return appendQzssRegions(chat, prefix, count, [&](unsigned i) {
+    // Show the raw code for unlisted regions: "地域名不明" alone does not
+    // say whether the code table is missing an entry or the frame was
+    // misread. Buffers are per-index; appendQzssRegions copies each
+    // name before asking for the next.
+    static thread_local char unknown[80][48];
+    return appendQzssRegions(chat, prefix, count, [&](unsigned i) -> const char * {
         const uint64_t code = select(i);
-        return code ? dcrName(table, code, "地域名不明") : nullptr;
+        if (!code)
+            return nullptr;
+        if (const char *name = dcrName(table, code, nullptr))
+            return name;
+        std::snprintf(unknown[i % 80], sizeof(unknown[0]), "地域名不明(コード%llu)", (unsigned long long)code);
+        return unknown[i % 80];
     });
 }
 
@@ -2323,20 +2338,44 @@ constexpr DcrRegionalWarnings DCR_MARINE{53, 5, 14, 8, DcrCode::MarineWarningCod
 
 bool appendDcrRegionalWarnings(DcrChat &chat, const uint8_t *frame, const DcrRegionalWarnings &layout, const char *state)
 {
+    // One heading line per warning kind, then one region per line:
+    //   ■海上風警報:
+    //   長崎西海上
+    //   ■海上濃霧警報:
+    //   ...
+    // Newlines cost a few bytes over the old space/comma joining and
+    // can add a split part for the longest messages; the part suffix
+    // " (1/2)" handling in DcrChat::finish() is unchanged.
     uint32_t seen = 0;
     for (unsigned i = 0; i < layout.count; ++i) {
         const uint32_t code = layout.warning(frame, i);
         const uint32_t mask = uint32_t{1} << code;
         if (!layout.region(frame, i) || (seen & mask))
             continue;
-        if (seen && !chat.appendText("/"))
-            return false;
         seen |= mask;
-        char label[96];
-        std::snprintf(label, sizeof(label), "%s:%s ", dcrName(layout.warningTable, code, "警報種別不明"), state);
-        if (!appendDcrRegions(chat, label, layout.regionTable, layout.count,
-                              [&](unsigned j) { return layout.warning(frame, j) == code ? layout.region(frame, j) : 0; }))
+        char heading[128];
+        const char *warning = dcrName(layout.warningTable, code, nullptr);
+        if (warning)
+            std::snprintf(heading, sizeof(heading), "■%s%s:", warning, state);
+        else
+            std::snprintf(heading, sizeof(heading), "■警報種別不明(コード%u)%s:", code, state);
+        if (!chat.appendLine(heading))
             return false;
+        for (unsigned j = 0; j < layout.count; ++j) {
+            if (layout.warning(frame, j) != code)
+                continue;
+            const uint64_t region = layout.region(frame, j);
+            if (!region)
+                continue;
+            char line[96];
+            const char *name = dcrName(layout.regionTable, region, nullptr);
+            if (name)
+                std::snprintf(line, sizeof(line), "%s", name);
+            else
+                std::snprintf(line, sizeof(line), "地域名不明(コード%llu)", (unsigned long long)region);
+            if (!chat.appendLine(line))
+                return false;
+        }
     }
     return true;
 }
@@ -2445,14 +2484,22 @@ bool formatDcrMessage(const uint8_t *frame, DecodedQzssMessages &messages)
     }
 
     const char *status = cancelled ? " 【取消】" : std::strcmp(kind, "訂正") == 0 ? " 【訂正】" : "";
-    const char *categorySeparator = training || *status || weatherCleared ? "" : " ";
+    // Header line stays "DCR ..." (parseChatPart requires it, and the
+    // " (1/2)" part suffix is inserted right after "DCR"); the issued
+    // time moves to its own body line:
+    //   DCR 海上警報
+    //   12/11 11:35 発表
+    //   ■海上風警報:
+    //   長崎西海上
     char header[DCR_CHAT_CAPACITY - DCR_CHAT_PART_NUMBER_RESERVE - 2];
-    const int headerLength = std::snprintf(header, sizeof(header), "DCR%s%s%s%s%s %s", training ? " 【訓練・試験】" : "", status,
-                                           weatherCleared ? " 【解除】" : "", categorySeparator, category, issuedText);
+    const int headerLength = std::snprintf(header, sizeof(header), "DCR%s%s%s %s", training ? " 【訓練・試験】" : "", status,
+                                           weatherCleared ? " 【解除】" : "", category);
     if (headerLength < 0 || static_cast<size_t>(headerLength) >= sizeof(header))
         return false;
     DcrChat chat(messages, header);
-    if (std::strcmp(name, category) != 0 && !chat.appendText(name))
+    if (!chat.appendLine(issuedText))
+        return false;
+    if (std::strcmp(name, category) != 0 && !chat.appendLine(name))
         return false;
     bool ok = true;
     switch (hazard) {
