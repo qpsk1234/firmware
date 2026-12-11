@@ -155,7 +155,7 @@ L1S 対応の変更は以下のファイルに集約されています（T1000-E
 | `src/mesh/MeshService.cpp` | メインループからの L1S tick 駆動 |
 | `src/modules/L1sCommandModule.cpp` / `.h` | `l1s-cmd` チャネルでのテキストコマンド設定（T1000-E / C6L） |
 | `src/mesh/Router.cpp` | ローカル投稿のコマンドを LoRa へ漏らさない消費処理（T1000-E / C6L） |
-| `docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
+| [T1000-E-Mesh-L1S-l1s-develop-20261212.uf2](https://github.com/qpsk1234/firmware/blob/l1s-develop/docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2) | ビルド済みファームウェア（tracker-t1000-e、l1s-developブランチ） |
 
 ## ビルド方法
 
