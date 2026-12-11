@@ -25,6 +25,7 @@ class L1sCommandModule : public SinglePortModule
 
   private:
     bool remoteAllowed = false;
+    bool langEnglish = false; // reply language; default Japanese, persisted in l1s_cmd.dat
     bool remoteLoaded = false;
     uint32_t lastRemoteMs = 0;
     unsigned lastMinutes = 5; // restored by "!l1s on" after "!l1s off" (RAM only)
@@ -40,6 +41,7 @@ class L1sCommandModule : public SinglePortModule
     bool alreadySeen(uint32_t from, uint32_t id);
     void reply(const meshtastic_MeshPacket &mp, bool local, const char *text);
     void replyStatus(const meshtastic_MeshPacket &mp, bool local, const char *prefix);
+    void replyHelp(const meshtastic_MeshPacket &mp, bool local);
 };
 
 extern L1sCommandModule *l1sCommandModule;
