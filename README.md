@@ -239,7 +239,7 @@ QzssDcr 内の `static thread_local` バッファ（`.tbss` 15KB）が
 ESP32-C6 のグローバルコンストラクタ実行時のヒープを壊していたことで、
 修正済みです。現在のビルドは更新用 bin を `device-update.bat` で
 書くだけで起動します（実機確認済み）。詳細は
-[docs/L1S-SPEC.md](docs/L1S-SPEC.md) 3.5節を参照してください。
+[docs/L1S-SPEC.md](docs/L1S-SPEC.md) 5節を参照してください。
 
 ### M5Stack Unit C6L + U190 (AT6668) support (l1s-c6l branch)
 
@@ -284,7 +284,7 @@ mismatch but a `static thread_local` buffer in QzssDcr
 (`.tbss` 15 KB) corrupting the heap during global constructors on
 ESP32-C6; it is fixed, and current builds boot after flashing the
 update `.bin` with `device-update.bat` alone (verified on
-hardware). See section 3.5 of [docs/L1S-SPEC.md](docs/L1S-SPEC.md).
+hardware). See section 5 of [docs/L1S-SPEC.md](docs/L1S-SPEC.md).
 
 ## 注意
 
