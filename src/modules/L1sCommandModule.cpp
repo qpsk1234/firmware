@@ -33,7 +33,8 @@ struct RemoteRecord {
     uint32_t magic;
     uint8_t version;
     uint8_t remoteAllowed;
-    uint8_t reserved[2];
+    uint8_t langEnglish; // 0 = Japanese (default), 1 = English; was reserved[0], old records read as Japanese
+    uint8_t reserved;
 };
 
 L1sCommandModule::L1sCommandModule() : SinglePortModule("l1s-cmd", meshtastic_PortNum_TEXT_MESSAGE_APP)
@@ -50,6 +51,7 @@ void L1sCommandModule::loadRemote()
         return;
     remoteLoaded = true;
     remoteAllowed = false; // default: local only
+    langEnglish = false;   // default: Japanese replies
 #ifdef FSCom
     RemoteRecord record = {};
     size_t bytesRead = 0;
@@ -63,15 +65,18 @@ void L1sCommandModule::loadRemote()
         bytesRead = file.read(reinterpret_cast<uint8_t *>(&record), sizeof(record));
         file.close();
     }
-    if (bytesRead == sizeof(record) && record.magic == REMOTE_MAGIC && record.version == 1)
+    if (bytesRead == sizeof(record) && record.magic == REMOTE_MAGIC && record.version == 1) {
         remoteAllowed = record.remoteAllowed != 0;
+        langEnglish = record.langEnglish != 0;
+    }
 #endif
 }
 
 bool L1sCommandModule::saveRemote()
 {
 #ifdef FSCom
-    const RemoteRecord record = {REMOTE_MAGIC, 1, static_cast<uint8_t>(remoteAllowed ? 1 : 0), {0, 0}};
+    const RemoteRecord record = {REMOTE_MAGIC, 1, static_cast<uint8_t>(remoteAllowed ? 1 : 0),
+                                   static_cast<uint8_t>(langEnglish ? 1 : 0), 0};
     {
         concurrency::LockGuard guard(spiLock);
         FSCom.mkdir("/prefs");
@@ -162,13 +167,13 @@ void L1sCommandModule::replyStatus(const meshtastic_MeshPacket &mp, bool local, 
 #endif
     char text[220];
 #ifdef L1S_AT6668
-    snprintf(text, sizeof(text), "%s en=%u ch=%u dbg=%u remote=%u node=!%08lx", prefix, en ? 1 : 0, (w >> 9) & 7,
-             (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0, (unsigned long)nodeDB->getNodeNum());
+    snprintf(text, sizeof(text), "%s en=%u ch=%u dbg=%u remote=%u lang=%s node=!%08lx", prefix, en ? 1 : 0, (w >> 9) & 7,
+             (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0, langEnglish ? "en" : "ja", (unsigned long)nodeDB->getNodeNum());
 #else
     snprintf(text, sizeof(text),
-             "%s en=%u min=%u per=%lus usb=%u ch=%u dbg=%u remote=%u node=!%08lx",
+             "%s en=%u min=%u per=%lus usb=%u ch=%u dbg=%u remote=%u lang=%s node=!%08lx",
              prefix, en ? 1 : 0, min, (unsigned long)config.position.gps_update_interval,
-             (w & 0x100) ? 1 : 0, (w >> 9) & 7, (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0,
+             (w & 0x100) ? 1 : 0, (w >> 9) & 7, (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0, langEnglish ? "en" : "ja",
              (unsigned long)nodeDB->getNodeNum());
 #endif
     reply(mp, local, text);
@@ -199,6 +204,71 @@ static bool parseUInt(const char *s, unsigned max, unsigned &out)
         return false;
     out = (unsigned)v;
     return true;
+}
+
+
+void L1sCommandModule::replyHelp(const meshtastic_MeshPacket &mp, bool local)
+{
+    loadRemote();
+    if (langEnglish) {
+        reply(mp, local,
+#ifdef L1S_AT6668
+              "[QZSS] L1S help (C6L+U190): post on the l1s-cmd channel\n"
+              "!l1s ? - status / !help - this help\n"
+              "!l1s on|off - reception on/off (continuous, USB powered)\n"
+              "!l1s ch <0-7> - posting channel (0=none, local display on l1s-cmd only)\n"
+              "!l1s dbg on|off - debug (dedup bypass)\n"
+              "!l1s reset - reset dedup cache\n"
+              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
+              "!l1s lang ja|en - reply language (default ja)\n"
+              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
+              "MQTT-origin commands are rejected.");
+#else
+              "[QZSS] L1S help: post on the l1s-cmd channel\n"
+              "!l1s ? - status / !help - this help\n"
+              "!l1s on|off - reception on/off\n"
+              "!l1s min <0-120> - reception minutes\n"
+              "!l1s per <sec> - GPS update interval (0=default)\n"
+              "!l1s usb on|off - continuous while USB powered\n"
+              "!l1s ch <0-7> - posting channel (0=none, local display on l1s-cmd only)\n"
+              "!l1s dbg on|off - debug (dedup bypass)\n"
+              "!l1s act [1|3|5|10] - active reception minutes\n"
+              "!l1s reset - reset dedup cache\n"
+              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
+              "!l1s lang ja|en - reply language (default ja)\n"
+              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
+              "MQTT-origin commands are rejected.");
+#endif
+        return;
+    }
+    reply(mp, local,
+#ifdef L1S_AT6668
+          "[QZSS] L1S ヘルプ (C6L+U190): l1s-cmd チャネルに投稿してください\n"
+          "!l1s ? - 現在の設定 / !help - このヘルプ\n"
+          "!l1s on|off - 受信の有効/無効（常時受信・USB給電）\n"
+          "!l1s ch <0-7> - 投稿先チャネル（0=投稿なし、手元表示はl1s-cmdのみ）\n"
+          "!l1s dbg on|off - Debug（重複排除の無効化）\n"
+          "!l1s reset - 重複排除キャッシュのリセット\n"
+          "!l1s remote on|off - LoRa経由コマンドの許可（変更はローカルのみ、既定OFF）\n"
+          "!l1s lang ja|en - 応答言語（既定 ja）\n"
+          "!l1s @xxxx <cmd> - 対象ノード指定（リモートのブロードキャストでは必須）\n"
+          "MQTT由来のコマンドは拒否します。");
+#else
+          "[QZSS] L1S ヘルプ: l1s-cmd チャネルに投稿してください\n"
+          "!l1s ? - 現在の設定 / !help - このヘルプ\n"
+          "!l1s on|off - 受信の有効/無効\n"
+          "!l1s min <0-120> - 受信時間（分）\n"
+          "!l1s per <秒> - GPS更新間隔（0=既定値）\n"
+          "!l1s usb on|off - USB給電中は常時受信\n"
+          "!l1s ch <0-7> - 投稿先チャネル（0=投稿なし、手元表示はl1s-cmdのみ）\n"
+          "!l1s dbg on|off - Debug（重複排除の無効化）\n"
+          "!l1s act [1|3|5|10] - 能動的受信（分）\n"
+          "!l1s reset - 重複排除キャッシュのリセット\n"
+          "!l1s remote on|off - LoRa経由コマンドの許可（変更はローカルのみ、既定OFF）\n"
+          "!l1s lang ja|en - 応答言語（既定 ja）\n"
+          "!l1s @xxxx <cmd> - 対象ノード指定（リモートのブロードキャストでは必須）\n"
+          "MQTT由来のコマンドは拒否します。");
+#endif
 }
 
 ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
@@ -280,32 +350,7 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
     }
 
     if (isHelp) {
-        reply(mp, local,
-#ifdef L1S_AT6668
-              "[QZSS] L1S help (C6L+U190): post on the l1s-cmd channel\n"
-              "!l1s ? - status / !help - this help\n"
-              "!l1s on|off - reception on/off (continuous, USB powered)\n"
-              "!l1s ch <0-7> - posting channel (0=none, local display only)\n"
-              "!l1s dbg on|off - debug (dedup bypass)\n"
-              "!l1s reset - reset dedup cache\n"
-              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
-              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
-              "MQTT-origin commands are rejected.");
-#else
-              "[QZSS] L1S help: post on the l1s-cmd channel\n"
-              "!l1s ? - status / !help - this help\n"
-              "!l1s on|off - reception on/off\n"
-              "!l1s min <0-120> - reception minutes\n"
-              "!l1s per <sec> - GPS update interval (0=default)\n"
-              "!l1s usb on|off - continuous while USB powered\n"
-              "!l1s ch <0-7> - posting channel (0=none)\n"
-              "!l1s dbg on|off - debug (dedup bypass)\n"
-              "!l1s act [1|3|5|10] - active reception minutes\n"
-              "!l1s reset - reset dedup cache\n"
-              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
-              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
-              "MQTT-origin commands are rejected.");
-#endif
+        replyHelp(mp, local);
         return ProcessMessage::CONTINUE;
     }
     const char *cmd = i < ntok ? tok[i] : "?";
@@ -314,12 +359,21 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
     bool changed = false;
     bool trigger = false;
 
+    loadRemote();
     auto usage = [&]() {
-        reply(mp, local,
+        if (langEnglish)
+            reply(mp, local,
 #ifdef L1S_AT6668
-              "[QZSS] L1S usage: !l1s [@xxxx] on|off|ch <0-7>|dbg on|off|reset|remote on|off|?");
+                  "[QZSS] L1S usage: !l1s [@xxxx] on|off|ch <0-7>|dbg on|off|reset|remote on|off|lang ja|en|help|?");
 #else
-              "[QZSS] L1S usage: !l1s [@xxxx] on|off|min <0-120>|per <sec>|usb on|off|ch <0-7>|dbg on|off|act [1|3|5|10]|reset|remote on|off|?");
+                  "[QZSS] L1S usage: !l1s [@xxxx] on|off|min <0-120>|per <sec>|usb on|off|ch <0-7>|dbg on|off|act [1|3|5|10]|reset|remote on|off|lang ja|en|help|?");
+#endif
+        else
+            reply(mp, local,
+#ifdef L1S_AT6668
+                  "[QZSS] L1S 使い方: !l1s [@xxxx] on|off|ch <0-7>|dbg on|off|reset|remote on|off|lang ja|en|help|?");
+#else
+                  "[QZSS] L1S 使い方: !l1s [@xxxx] on|off|min <0-120>|per <秒>|usb on|off|ch <0-7>|dbg on|off|act [1|3|5|10]|reset|remote on|off|lang ja|en|help|?");
 #endif
     };
 
@@ -328,7 +382,19 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
         return ProcessMessage::CONTINUE;
     }
     if (!strcasecmp(cmd, "help")) {
-        usage();
+        replyHelp(mp, local);
+        return ProcessMessage::CONTINUE;
+    }
+    if (!strcasecmp(cmd, "lang")) {
+        if (!arg || (strcasecmp(arg, "ja") && strcasecmp(arg, "en") && strcasecmp(arg, "jp"))) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        loadRemote();
+        langEnglish = !strcasecmp(arg, "en");
+        if (!saveRemote())
+            LOG_WARN("L1S command: failed to save language flag");
+        replyStatus(mp, local, "[QZSS] L1S ok");
         return ProcessMessage::CONTINUE;
     }
     if (!strcasecmp(cmd, "remote")) {
@@ -341,7 +407,7 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
             // The remote-access toggle itself is local-only: a remote
             // sender must never be able to enable (or keep) its own
             // access.
-            reply(mp, local, "[QZSS] L1S remote toggle is local-only");
+            reply(mp, local, langEnglish ? "[QZSS] L1S remote toggle is local-only" : "[QZSS] L1S remote の変更はローカル投稿のみです");
             return ProcessMessage::CONTINUE;
         }
         loadRemote();
@@ -426,7 +492,10 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
     } else if (!strcasecmp(cmd, "reset")) {
 #ifdef L1S_AT6668
         bool ok = QzssDcr::resetDedupCache();
-        reply(mp, local, ok ? "[QZSS] L1S dedup cache reset" : "[QZSS] L1S dedup cache reset failed (not ready)");
+        reply(mp, local,
+              ok ? (langEnglish ? "[QZSS] L1S dedup cache reset" : "[QZSS] L1S 重複排除キャッシュをリセットしました")
+                 : (langEnglish ? "[QZSS] L1S dedup cache reset failed (not ready)"
+                                : "[QZSS] L1S 重複排除キャッシュのリセットに失敗しました（未準備）"));
         return ProcessMessage::CONTINUE;
 #else
         w |= 0x8000u;
