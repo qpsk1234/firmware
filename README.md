@@ -168,9 +168,83 @@ pio run -e tracker-t1000-e
 表示されるドライブへ `.uf2` ファイルをコピーする方法が一般的です
 （Meshtastic 公式の書き込み手順も参照してください）。
 
+## M5Stack Unit C6L + U190（AT6668）対応（l1s-c6l ブランチ）
+
+このブランチ `l1s-c6l` では、M5Stack Unit C6L に M5 Unit GPS SMA
+（U190、AT6668＋外部アクティブアンテナ）を Grove 直結して、みちびき
+L1S 災危通報を受信できます。
+
+- **配線**：Grove ケーブル直結（C6L G5=TX → U190 RX、G4=RX ← U190 TX、
+  5V/GND は Grove 経由で供給）。クロス配線は不要です
+- **U190 ファーム版数要件**：URANUS6 **V6.3.8.0 以上**が必要です。
+  V6.3.2.0 では設定コマンドへ ACK は返りますが L1S 追尾が始まらず、
+  `$QZQSM` が出力されません（実機確認済み）。更新は公式手順
+  （GnssToolKit3）で行ってください。起動時に版数をログへ出します
+  （`AT6668 firmware: SW=URANUS6,...`）
+- **受信方式**：Grove UART（115200 8N1）は L1S 専用モジュール
+  （`src/gps/At6668L1s.cpp`）が所有し、起動毎に `$PCAS04,FF`＋
+  CFG-MSG（`$QZQSM` 周期出力）＋`$PCAS06,0` を送ります。`$QZQSM` の
+  63桁hex（250ビットフレーム＋末尾2bitパディング）を QzssDcr へ
+  渡し、日本語展開・重複排除・投稿は T1000-E と共通です。C6L は
+  常時給電前提なので間欠受信はなく、常時受信です
+- **標準 GPS との競合**：UART を L1S 専用モジュールが所有するため、
+  このビルドでは標準 GPS サブシステムを無効化しています
+  （`HAS_GPS=0`）。**U190 からノード位置は取得できません**。
+  位置共有が必要な場合は固定位置設定などを使ってください
+- **投稿ポリシー**：T1000-E に揃えています。`QZSS-DCR` チャネルは
+  自動作成せず、指定したチャネルにのみ投稿します。指定なし
+  （`ch 0`）の場合は LoRa へ投稿せず、手元表示のみです。
+  T1000-E と同時受信すると二重投稿になり得るため（重複排除は
+  ノード内のみ）、どちらか一方は指定なしにするのが安全です
+- **設定**：`l1s-cmd` チャネルへのコマンド投稿で賄います（上記
+  チャネルコマンド節と同じ仕組み）。C6L で使えるのは
+  `!help`、`!l1s ?`、`!l1s on|off`、`!l1s ch <0-7>`、
+  `!l1s dbg on|off`、`!l1s reset`、`!l1s remote on|off`、
+  `!l1s @xxxx <コマンド>` です（`min`/`per`/`usb`/`act` は
+  常時給電・常時受信のため C6L では使えません）。既定は受信 OFF
+  なので、まず `l1s-cmd` チャネルを作成して `!l1s on` してください。
+  リモート許可の既定 OFF・ローカル専用トグル・MQTT 拒否は
+  T1000-E と同じです
+
+ビルドと書き込み（Windows、設定保持の更新）：
+
+```bash
+pio run -e m5stack-unitc6l
+```
+
+生成物の更新用 bin（`.pio/build/m5stack-unitc6l/firmware-m5stack-unitc6l-*.bin`、
+`.factory.bin` ではない方）と `bin/device-update.bat` を同じフォルダに
+置き、`device-update.bat -f <bin> -p COMx` で書き込みます
+（要 `py -m pip install esptool`。アンテナを付けてから給電してください）。
+
+### M5Stack Unit C6L + U190 (AT6668) support (l1s-c6l branch)
+
+On this `l1s-c6l` branch, an M5Stack Unit C6L with an M5 Unit GPS SMA
+(U190, AT6668 + external active antenna) on the Grove port can receive
+Michibiki L1S disaster reports. Wiring is a straight Grove cable
+(C6L G5=TX -> U190 RX, G4=RX <- U190 TX, 5V/GND via Grove).
+The U190 needs URANUS6 **V6.3.8.0 or later**: V6.3.2.0 ACKs the setup
+commands but never tracks L1S and emits no `$QZQSM` (verified on
+hardware); the version is logged at boot. A dedicated module
+(`src/gps/At6668L1s.cpp`) owns the Grove UART (115200 8N1), sends
+`$PCAS04,FF` + CFG-MSG (periodic `$QZQSM`) + `$PCAS06,0` at start,
+and feeds the 250-bit frames to QzssDcr; reception is continuous
+(USB powered). The standard GPS subsystem is disabled in this build
+(`HAS_GPS=0`), so the node gets **no position from the U190**.
+Posting follows the T1000-E policy: no auto-created `QZSS-DCR`
+channel, post only to the selected channel, none selected = local
+display only (also avoids double-posting when a T1000-E receives the
+same report; dedup is per-node). Settings use the `l1s-cmd` channel
+commands above, limited on C6L to `!help`, `?`, `on|off`, `ch`,
+`dbg`, `reset`, `remote`, `@xxxx` (reception defaults to off: create
+the channel and post `!l1s on` first). Build with
+`pio run -e m5stack-unitc6l` and flash the update `.bin` (not
+`.factory.bin`) with `bin/device-update.bat -f <bin> -p COMx` on
+Windows to keep settings.
+
 ## 注意
 
-- 対象機種は SenseCAP T1000-E（Meshtastic 版）のみです
+- 対象機種は SenseCAP T1000-E（Meshtastic 版）と、l1s-c6l ブランチでは M5Stack Unit C6L＋U190 です
 - 技適の証明範囲と JP リージョン運用の関係は、各自で確認してください
 
 ---
