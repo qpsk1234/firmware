@@ -240,6 +240,11 @@ py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloade
 （`.pio/build/m5stack-unitc6l/`）にあります。一度この組み合わせで起動すれば、
 以降の更新は `device-update.bat` だけで構いません。
 
+> 訂正（2026-12-12）：実機ではブートローダー＋パーティションテーブルを
+> 一緒に書いても同じヒープassertで再起動ループが続いたため、
+> ブートローダー不一致が原因という見立ては外れました。現在、
+> L1S無効版／QzssDcrのみ版との切り分け中です。
+
 ### M5Stack Unit C6L + U190 (AT6668) support (l1s-c6l branch)
 
 On this `l1s-c6l` branch, an M5Stack Unit C6L with an M5 Unit GPS SMA
@@ -290,6 +295,11 @@ py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloade
 `bootloader.bin` and `partitions.bin` are in the build output
 (`.pio/build/m5stack-unitc6l/`). Once it boots with this combination,
 later updates only need `device-update.bat`.
+
+> Correction (2026-12-12): on hardware the same heap assert and
+> reboot loop continued even with the matching bootloader and
+> partition table, so the bootloader-mismatch theory was wrong.
+> Bisection against plain / QzssDcr-only builds is in progress.
 
 ## 注意
 
