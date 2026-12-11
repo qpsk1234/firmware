@@ -224,6 +224,22 @@ pio run -e m5stack-unitc6l
 置き、`device-update.bat -f <bin> -p COMx` で書き込みます
 （要 `py -m pip install esptool`。アンテナを付けてから給電してください）。
 
+**初回書き込み時の注意**：公式ファームウェアやブリッジファームウェアから
+移行する場合は、更新用 bin だけでは起動直後に
+`assert failed: block_locate_free heap_tlsf.c` で再起動ループになることが
+あります（実機確認済み。アプリ本体ではなく、グローバルコンストラクタ実行時の
+ヒープ破壊として現れます）。このビルドと対になるブートローダーと
+パーティションテーブルも一緒に書き込んでください。設定領域（spiffs）は
+消えないので、チャネルや設定は保持されます。
+
+```bat
+py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware-m5stack-unitc6l-*.bin
+```
+
+`bootloader.bin` と `partitions.bin` はビルド生成物
+（`.pio/build/m5stack-unitc6l/`）にあります。一度この組み合わせで起動すれば、
+以降の更新は `device-update.bat` だけで構いません。
+
 ### M5Stack Unit C6L + U190 (AT6668) support (l1s-c6l branch)
 
 On this `l1s-c6l` branch, an M5Stack Unit C6L with an M5 Unit GPS SMA
@@ -257,6 +273,23 @@ the channel and post `!l1s on` first). Build with
 `pio run -e m5stack-unitc6l` and flash the update `.bin` (not
 `.factory.bin`) with `bin/device-update.bat -f <bin> -p COMx` on
 Windows to keep settings.
+
+**First-flash note**: coming from the stock firmware or a bridge
+firmware, flashing only the update `.bin` can boot-loop with
+`assert failed: block_locate_free heap_tlsf.c` right after reset
+(verified on hardware; it surfaces as heap corruption during global
+constructors, before the app itself runs). Write the matching
+bootloader and partition table from the same build as well; the
+settings area (spiffs) is untouched, so channels and settings are
+kept:
+
+```bat
+py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware-m5stack-unitc6l-*.bin
+```
+
+`bootloader.bin` and `partitions.bin` are in the build output
+(`.pio/build/m5stack-unitc6l/`). Once it boots with this combination,
+later updates only need `device-update.bat`.
 
 ## 注意
 
