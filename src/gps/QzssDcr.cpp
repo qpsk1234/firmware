@@ -1858,17 +1858,20 @@ template <typename Select> bool appendDcrRegions(DcrChat &chat, const char *pref
 {
     // Show the raw code for unlisted regions: "地域名不明" alone does not
     // say whether the code table is missing an entry or the frame was
-    // misread. Buffers are per-index; appendQzssRegions copies each
-    // name before asking for the next.
-    static thread_local char unknown[80][48];
+    // misread. appendQzssRegions copies each name before asking for the
+    // next, so one stack buffer is enough. Do not make this thread_local:
+    // a static thread_local char[80][48] here instantiated per template
+    // use (4x 3840 bytes of .tbss) and the ESP32-C6 build asserted in
+    // heap_tlsf during global constructors, reboot-looping at boot.
+    char unknown[48];
     return appendQzssRegions(chat, prefix, count, [&](unsigned i) -> const char * {
         const uint64_t code = select(i);
         if (!code)
             return nullptr;
         if (const char *name = dcrName(table, code, nullptr))
             return name;
-        std::snprintf(unknown[i % 80], sizeof(unknown[0]), "地域名不明(コード%llu)", (unsigned long long)code);
-        return unknown[i % 80];
+        std::snprintf(unknown, sizeof(unknown), "地域名不明(コード%llu)", (unsigned long long)code);
+        return unknown;
     });
 }
 
