@@ -1,6 +1,9 @@
 void c6l_init();
 
-#define HAS_GPS 1
+// Grove UART (G4/G5) is owned by the AT6668 L1S receiver (U190), so the
+// standard GPS subsystem must not probe/sleep it. Trade-off: no node
+// position from the U190 in this build (B案, see README).
+#define HAS_GPS 0
 #define GPS_RX_PIN 4
 #define GPS_TX_PIN 5
 

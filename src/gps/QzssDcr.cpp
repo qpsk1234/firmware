@@ -146,14 +146,14 @@ std::atomic<bool> forwardingEnabled{false};
 // T1000-E only: settings-app (t1000e-l1s-tool) posting control. These are
 // never set on screen devices, where the original on-screen forwarding
 // toggle (forwardingEnabled, default off, persisted) alone decides.
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 std::atomic<int> t1000ePostingChannel{-1};
 std::atomic<bool> t1000eForwarding{false};
 std::atomic<bool> t1000eDedupBypass{false};
 #endif
 bool receptionEnabled()
 {
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     return enabled.load() || t1000eForwarding.load();
 #else
     return enabled.load();
@@ -3144,7 +3144,7 @@ uint8_t effectiveChannel();
 
 bool canForward()
 {
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     // T1000-E never posts to a shared/auto-created channel: without a valid
     // settings-app posting channel there is no LoRa posting at all.
     return receptionEnabled() && t1000eForwarding.load() && effectiveChannel() != NO_CHANNEL && !cancelForwarding.load();
@@ -3159,7 +3159,7 @@ bool canForward()
 // Screen devices keep the original QZSS-DCR channel behaviour.
 uint8_t effectiveChannel()
 {
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     const int appChannel = t1000ePostingChannel.load();
     if (appChannel > 0 && appChannel < channelFile.channels_count &&
         channels.getByIndex(appChannel).role == meshtastic_Channel_Role_SECONDARY)
@@ -3436,7 +3436,7 @@ int32_t ForwardingThread::runOnce()
         packet->channel = effectiveChannel();
         // Settings-app mode posts like the original l1s-t1000e firmware
         // (normal hop limit); QzssDcr forwarding alone stays hop_limit 0.
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
         if (!t1000eForwarding.load())
 #endif
             packet->hop_limit = 0;
@@ -3552,7 +3552,7 @@ void publishFrame(const uint8_t *payload)
     const uint64_t satelliteId = reportId(frame);
     const auto shouldForward = [](const RecentMtFrame &report) {
         return canForward() &&
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
                (t1000eDedupBypass.load() || !report.onLoRa) &&
 #else
                !report.onLoRa &&
@@ -3564,7 +3564,7 @@ void publishFrame(const uint8_t *payload)
     const auto cached = std::find_if(recentMtFrames.begin(), recentMtFrames.end(), [satelliteId](const RecentMtFrame &entry) {
         return entry.used && entry.hasSatelliteId && entry.satelliteId == satelliteId;
     });
-    #ifdef TRACKER_T1000_E
+    #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     if (cached != recentMtFrames.end() && !t1000eDedupBypass.load()) {
 #else
     if (cached != recentMtFrames.end()) {
@@ -3592,7 +3592,7 @@ void publishFrame(const uint8_t *payload)
         recentCacheDirty.store(true);
     }
 
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     if (t1000eDedupBypass.load()) {
         // Settings-app Debug: show and repost every reception, duplicates included.
         report.displayedParts = 0;
@@ -3850,7 +3850,7 @@ bool setupChannel(bool createIfMissing)
 // selected in the settings app (none selected = no LoRa posting).
 void ensureChannelIfEnabled()
 {
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     return;
 #else
     if (!receptionEnabled() || channelIndex != NO_CHANNEL)
@@ -4075,13 +4075,13 @@ bool setForwardingEnabled(bool value)
     return true;
 }
 
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 void setT1000ePosting(int channel, bool forwarding, bool dedupBypass)
 {
     t1000ePostingChannel.store(channel);
     t1000eForwarding.store(forwarding);
     t1000eDedupBypass.store(dedupBypass);
-    // No ensureChannelIfEnabled() here: T1000-E never creates QZSS-DCR.
+    // No ensureChannelIfEnabled() here: command-posting devices never create QZSS-DCR.
 }
 
 bool resetDedupCache()

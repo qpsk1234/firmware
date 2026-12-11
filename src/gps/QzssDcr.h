@@ -30,8 +30,8 @@ void begin();
 bool isEnabled();
 bool isForwardingEnabled();
 bool setForwardingEnabled(bool enabled);
-#ifdef TRACKER_T1000_E
-// T1000-E only: settings-app (t1000e-l1s-tool) posting control. The T1000-E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
+// Command/settings-app posting control (T1000-E settings app, C6L l1s-cmd). The T1000-E
 // has no screen, so enabling L1S in the settings app also enables posting
 // to the app-selected channel (channel >= 0; -1 = none selected, so no
 // LoRa posting and no QZSS-DCR creation), and dedupBypass reposts duplicates
@@ -39,7 +39,12 @@ bool setForwardingEnabled(bool enabled);
 // posting is enabled only by the original on-screen forwarding toggle
 // (default off).
 void setT1000ePosting(int channel, bool forwarding, bool dedupBypass);
-// T1000-E only: clear the persistent dedup (recent-message) cache at the
+// Same control under a device-neutral name (C6L l1s-cmd commands).
+inline void setCmdPosting(int channel, bool forwarding, bool dedupBypass)
+{
+    setT1000ePosting(channel, forwarding, dedupBypass);
+}
+// Clear the persistent dedup (recent-message) cache at the
 // settings app's request and flush it to storage immediately, so already
 // seen alerts can be posted again. Returns false if not initialised yet.
 bool resetDedupCache();
