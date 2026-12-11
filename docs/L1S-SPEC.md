@@ -446,3 +446,11 @@ traced to a `static thread_local` buffer in QzssDcr and fixed on both
 branches; C6L boot is verified on hardware. Still unverified: MT44
 over `$QZQSM`, double-posting when both nodes receive, and some
 on-hardware posting/display paths noted above.
+
+---
+
+## 支援 / Support
+
+気に入ったら、開発費用の足しにお布施いただけるとうれしいです：[OFUSEで応援する](https://ofuse.me/91cfb3e9)
+
+If you find this useful, a small donation toward development costs via [OFUSE](https://ofuse.me/91cfb3e9) would be appreciated.

@@ -177,6 +177,12 @@ pio run -e tracker-t1000-e
 - 対象機種は SenseCAP T1000-E（Meshtastic 版）のみです
 - 技適の証明範囲と JP リージョン運用の関係は、各自で確認してください
 
+## 支援 / Support
+
+気に入ったら、開発費用の足しにお布施いただけるとうれしいです：[OFUSEで応援する](https://ofuse.me/91cfb3e9)
+
+If you find this useful, a small donation toward development costs via [OFUSE](https://ofuse.me/91cfb3e9) would be appreciated.
+
 ---
 
 <div align="center" markdown="1">
