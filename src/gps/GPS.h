@@ -118,9 +118,10 @@ class GPS : private concurrency::OSThread
     GpioVirtPin *enablePin = NULL;
 
     virtual ~GPS();
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     // Re-enable the GPS thread and run it now (active-reception window
-    // must not depend on a thread that disable() may have stopped).
+    // / l1s-cmd settings change must not depend on a thread that
+    // disable() may have stopped or parked for 5 s).
     void wakeThread() { enabled = true; setIntervalFromNow(0); }
 #endif
 

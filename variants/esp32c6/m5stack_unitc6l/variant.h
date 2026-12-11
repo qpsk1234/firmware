@@ -1,11 +1,13 @@
 void c6l_init();
 
-// Grove UART (G4/G5) is owned by the AT6668 L1S receiver (U190), so the
-// standard GPS subsystem must not probe/sleep it. Trade-off: no node
-// position from the U190 in this build (B案, see README).
-#define HAS_GPS 0
+// Grove UART (G4/G5) carries the U190 (AT6668): the standard GPS
+// subsystem owns it for position/time, and $QZQSM lines on the same
+// UART are hooked in GPS::whileActive() for L1S reception (A案, see
+// README). The U190 speaks 115200 only, so probe just that speed.
+#define HAS_GPS 1
 #define GPS_RX_PIN 4
 #define GPS_TX_PIN 5
+#define GPS_BAUDRATE 115200
 
 #define I2C_SDA 10
 #define I2C_SCL 8

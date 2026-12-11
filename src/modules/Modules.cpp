@@ -62,9 +62,6 @@
 #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 #include "modules/L1sCommandModule.h"
 #endif
-#ifdef L1S_AT6668
-#include "gps/At6668L1s.h"
-#endif
 #if !MESHTASTIC_EXCLUDE_TRACEROUTE
 #include "modules/TraceRouteModule.h"
 #endif
@@ -213,9 +210,6 @@ void setupModules()
     textMessageModule = new TextMessageModule();
 #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     l1sCommandModule = new L1sCommandModule();
-#endif
-#ifdef L1S_AT6668
-    at6668L1s = new At6668L1s();
 #endif
 #endif
 #if !MESHTASTIC_EXCLUDE_TRACEROUTE

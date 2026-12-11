@@ -32,6 +32,9 @@
 #ifdef TRACKER_T1000_E
 #include "L1s.h"
 #endif
+#ifdef L1S_AT6668
+#include "At6668L1s.h"
+#endif
 
 #ifdef ARCH_PORTDUINO
 #include "GpsdSerial.h"
@@ -72,6 +75,17 @@ template <typename T, std::size_t N> std::size_t array_count(const T (&)[N])
 {
     return N;
 }
+
+#ifdef L1S_AT6668
+// C6L+U190: keep reading the UART for $QZQSM between position updates.
+// Same coupling as the M10 QzssDcr path: gps_mode must be ENABLED, so
+// DISABLED/NOT_PRESENT stops L1S reception too.
+static inline bool keepAt6668L1sActive(GnssModel_t model)
+{
+    return model == GNSS_MODEL_ATGM336H && At6668L1s::receptionOn() &&
+           config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED;
+}
+#endif
 
 static inline bool isAiroha(GnssModel_t model)
 {
@@ -1369,6 +1383,22 @@ bool GPS::setup()
             _serial_gps->write("$PMTK301,2*2E\r\n");
             delay(250);
         } else if (gnssModel == GNSS_MODEL_ATGM336H) {
+#ifdef L1S_AT6668
+            // C6L+U190 (AT6668, HW=ATGM336H / SW=URANUS6): the stock
+            // CAS CFG-NAVX below (navigation system 7, no QZSS) drops
+            // QZSS L1S tracking, verified on hardware, and re-acquiring
+            // L1S afterwards takes minutes. Send the coexist setup
+            // instead, also verified on hardware: $PCAS04,FF (all
+            // constellations incl. QZSS) + RMC/GGA only + periodic
+            // $QZQSM. Nothing here drops L1S tracking. The $PCAS06,0
+            // reply is parsed in whileActive() and logs the version.
+            At6668L1s::sendInit(*_serial_gps);
+            delay(250);
+            // only ask for RMC and GGA
+            _serial_gps->write("$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,0*02\r\n");
+            delay(250);
+            At6668L1s::applySettings();
+#else
             // Set the initial configuration of the device - these _should_ work for most AT6558 devices
             msglen = makeCASPacket(0x06, 0x07, sizeof(_message_CAS_CFG_NAVX_CONF), _message_CAS_CFG_NAVX_CONF);
             _serial_gps->write(UBXscratch, msglen);
@@ -1395,6 +1425,7 @@ bool GPS::setup()
                     LOG_WARN("ATGM336H: Can't enable NMEA MSG: %d", fields[i]);
                 }
             }
+#endif // L1S_AT6668
         } else if (gnssModel == GNSS_MODEL_UC6580) {
             // The Unicore UC6580 can use a lot of sat systems, enable it to
             // use GPS L1 & L5 + BDS B1I & B2a + GLONASS L1 + GALILEO E1 & E5a + SBAS + QZSS
@@ -1885,6 +1916,15 @@ void GPS::down()
         return;
     }
 #endif
+#ifdef L1S_AT6668
+    // The U190 has no EN/standby pin wired and C6L is USB powered, so
+    // IDLE only means "keep reading the UART"; HARDSLEEP would make
+    // whileActive() discard $QZQSM between position updates.
+    if (keepAt6668L1sActive(gnssModel)) {
+        setPowerState(GPS_IDLE);
+        return;
+    }
+#endif
 
     LOG_DEBUG("%us until next search", sleepTime / 1000);
 
@@ -2131,6 +2171,27 @@ int32_t GPS::runOnce()
     }
 #endif
 
+#ifdef L1S_AT6668
+    if (gnssModel == GNSS_MODEL_ATGM336H && _serial_gps &&
+        config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED) {
+        // L1S reception must not wait for the next position search:
+        // stay in IDLE (UART read) instead of HARDSLEEP/OFF, and
+        // re-send the init sequence if $QZQSM has been silent for
+        // 60 s (module reset / lost setting). sendInit() never drops
+        // QZSS tracking, so this cannot cause a re-acquisition delay.
+        // Re-sync posting control every run: at setup() time the
+        // channels/service/router may not exist yet, which would latch
+        // the posting channel to none until the next l1s-cmd change.
+        At6668L1s::applySettings();
+        if (keepAt6668L1sActive(gnssModel) && powerState != GPS_ACTIVE && powerState != GPS_IDLE)
+            setPowerState(GPS_IDLE);
+        if ((powerState == GPS_ACTIVE || powerState == GPS_IDLE) && At6668L1s::initStale()) {
+            LOG_WARN("AT6668: no $QZQSM for 60s, re-sending init");
+            At6668L1s::sendInit(*_serial_gps);
+            _serial_gps->write("$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,0*02\r\n");
+        }
+    }
+#endif
 #if defined(HAS_QZSS_DCR)
     if (qzssDcrConfigPending.load() && gnssModel == GNSS_MODEL_UBLOX10 && didSerialInit && _serial_gps) {
         const bool qzssReceptionEnabled = QzssDcr::isEnabled();
@@ -2355,6 +2416,9 @@ int32_t GPS::runOnce()
     if (!(gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
           config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED))
 #endif
+#ifdef L1S_AT6668
+        if (!keepAt6668L1sActive(gnssModel))
+#endif
         if (config.position.fixed_position == true && hasValidLocation)
             return disable(); // This should trigger when we have a fixed position, and get that first position
 
@@ -2363,6 +2427,10 @@ int32_t GPS::runOnce()
 #if defined(HAS_QZSS_DCR)
     if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
         config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
+        return GPS_THREAD_INTERVAL + (int32_t)random(16);
+#endif
+#ifdef L1S_AT6668
+    if (keepAt6668L1sActive(gnssModel))
         return GPS_THREAD_INTERVAL + (int32_t)random(16);
 #endif
     // The spread keeps drains from locking to the GPS's 1 s bursts, so NMEA arrival bounds tighten (NmeaTimeEstimator)
@@ -3217,8 +3285,12 @@ bool GPS::whileActive()
     std::string debugmsg = "";
 #endif
 #if defined(HAS_QZSS_DCR)
-    const bool keepQzssDcrActive = gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
-                                   config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED;
+    const bool keepQzssDcrActive = (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+                                    config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
+#ifdef L1S_AT6668
+                                   || keepAt6668L1sActive(gnssModel)
+#endif
+        ;
 #if defined(ARCH_ESP32)
     qzssUartRxPending.store(false);
     setQzssUartWake(keepQzssDcrActive);
@@ -3264,7 +3336,7 @@ bool GPS::whileActive()
             const size_t received = 1;
 #endif
 #if defined(HAS_QZSS_DCR)
-            const bool parseUbx = keepQzssDcrActive && QzssDcr::beginReceiveBatch();
+            const bool parseUbx = gnssModel == GNSS_MODEL_UBLOX10 && keepQzssDcrActive && QzssDcr::beginReceiveBatch();
 #endif
             for (size_t i = 0; i < received; ++i) {
 #if defined(ARCH_ESP32) && defined(HAS_QZSS_DCR)
@@ -3280,6 +3352,13 @@ bool GPS::whileActive()
                 // L1S reception never happened after the develop merge.
                 if (L1s::receiving() && L1s::feed(static_cast<uint8_t>(c)))
                     continue;
+#endif
+#ifdef L1S_AT6668
+                // $QZQSM / $GPTXT lines interleaved with NMEA on the
+                // same UART; the parser ignores everything else, and
+                // NMEA still goes to TinyGPS++ below as usual.
+                if (gnssModel == GNSS_MODEL_ATGM336H)
+                    At6668L1s::feedByte(static_cast<uint8_t>(c));
 #endif
                 UBXscratch[charsInBuf] = c;
 #if GPS_DEBUG

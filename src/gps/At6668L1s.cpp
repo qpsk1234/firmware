@@ -10,13 +10,15 @@
 #include <cstdlib>
 #include <cstring>
 
-At6668L1s *at6668L1s;
-
 namespace
 {
-// Grove PORT.A on the Unit C6L: G4 = RX (from U190 TX), G5 = TX (to U190 RX).
-constexpr int GROVE_RX = 4;
-constexpr int GROVE_TX = 5;
+uint32_t lastQzqsmMs = 0;
+uint32_t frames = 0;
+bool uranus6 = false;
+char line[192];
+unsigned lineLen = 0;
+void handleLine(char *text);
+void feedFrame(unsigned satId, const uint8_t frame[32]);
 // CASIC CFG-MSG: periodic $QZQSM output (message ID 0x4E 0x19), verified
 // on URANUS6 V6.3.8.0 hardware.
 constexpr uint8_t CFG_MSG_QZQSM_ON[] = {0xBA, 0xCE, 0x04, 0x00, 0x06, 0x01, 0x4E, 0x19,
@@ -46,11 +48,6 @@ int hexVal(char c)
 }
 } // namespace
 
-At6668L1s::At6668L1s() : concurrency::OSThread("At6668L1s")
-{
-    setInterval(50);
-}
-
 bool At6668L1s::receptionOn()
 {
     unsigned w = settingsWord();
@@ -67,58 +64,64 @@ void At6668L1s::applySettings()
     QzssDcr::setCmdPosting(channelOk(ch) ? (int)ch : -1, receptionOn(), (w & 0x2000) != 0);
 }
 
-void At6668L1s::sendInit()
+void At6668L1s::sendInit(Stream &serial)
 {
     // $PCAS04,FF enables all constellations incl. QZSS L1S tracking;
     // settings are re-sent every start instead of relying on module
     // NVRAM persistence. $PCAS06,0 reports the firmware version.
-    Serial1.print("$PCAS04,FF*29\r\n");
-    Serial1.write(CFG_MSG_QZQSM_ON, sizeof(CFG_MSG_QZQSM_ON));
-    Serial1.print("$PCAS06,0*1B\r\n");
+    // Nothing here drops QZSS tracking (unlike CAS CFG-NAVX or
+    // $PCAS04,7, both verified to kill L1S on hardware), so the GPS
+    // thread may re-send this whenever $QZQSM goes silent.
+    serial.print("$PCAS04,FF*29\r\n");
+    serial.write(CFG_MSG_QZQSM_ON, sizeof(CFG_MSG_QZQSM_ON));
+    serial.print("$PCAS06,0*1B\r\n");
     lastQzqsmMs = millis();
     LOG_INFO("AT6668 L1S init sent (PCAS04,FF + CFG-MSG $QZQSM + PCAS06,0)");
 }
 
-int32_t At6668L1s::runOnce()
+bool At6668L1s::initStale()
 {
-    if (!started) {
-        started = true;
-        Serial1.begin(115200, SERIAL_8N1, GROVE_RX, GROVE_TX);
-        applySettings();
-        sendInit();
-    }
-    // Empty $QZQSM lines arrive every second once periodic output is on,
-    // so a minute of silence means the module reset or lost the setting.
-    if (uint32_t(millis() - lastQzqsmMs) > 60000UL) {
-        LOG_WARN("AT6668: no $QZQSM for 60s, re-sending init");
-        sendInit();
-    }
-    while (Serial1.available() > 0) {
-        char c = static_cast<char>(Serial1.read());
-        if (c == '\n') {
-            line[lineLen] = '\0';
-            if (lineLen && line[lineLen - 1] == '\r')
-                line[--lineLen] = '\0';
-            if (lineLen)
-                handleLine(line);
-            lineLen = 0;
-        } else if (lineLen < sizeof(line) - 1) {
-            line[lineLen++] = c;
-        } else {
-            lineLen = 0; // overlong line: drop and resync on next newline
-        }
-    }
-    return 50;
+    // Empty $QZQSM lines arrive every second once periodic output is
+    // on, so a minute of silence means the module reset or lost the
+    // setting. lastQzqsmMs==0 means init was never sent this boot.
+    return lastQzqsmMs == 0 || uint32_t(millis() - lastQzqsmMs) > 60000UL;
 }
 
-void At6668L1s::handleLine(char *text)
+bool At6668L1s::uranus6Detected()
+{
+    return uranus6;
+}
+
+void At6668L1s::feedByte(uint8_t byte)
+{
+    char c = static_cast<char>(byte);
+    if (c == '\n') {
+        line[lineLen] = '\0';
+        if (lineLen && line[lineLen - 1] == '\r')
+            line[--lineLen] = '\0';
+        if (lineLen)
+            handleLine(line);
+        lineLen = 0;
+    } else if (lineLen < sizeof(line) - 1) {
+        line[lineLen++] = c;
+    } else {
+        lineLen = 0; // overlong line: drop and resync on next newline
+    }
+}
+
+namespace
+{
+void handleLine(char *text)
 {
     // Firmware version reply: $GPTXT,01,01,02,SW=URANUS6,Vx.x.x.x*cs
     // (the version value itself contains commas, so search for "SW=").
     if (strncmp(text, "$GPTXT", 6) == 0) {
         const char *sw = strstr(text, "SW=");
-        if (sw)
+        if (sw) {
+            if (strncmp(sw + 3, "URANUS6", 7) == 0)
+                uranus6 = true;
             LOG_INFO("AT6668 firmware: %s (L1S needs V6.3.8.0+)", sw + 3);
+        }
         return;
     }
     if (strncmp(text, "$QZQSM", 6) != 0)
@@ -172,12 +175,12 @@ void At6668L1s::handleLine(char *text)
     frames++;
     unsigned mt = (frame[1] >> 2) & 0x3f;
     LOG_INFO("AT6668 $QZQSM sat=%u mt=%u frames=%lu en=%u", satId, mt, (unsigned long)frames,
-             receptionOn() ? 1 : 0);
-    if (receptionOn())
+             At6668L1s::receptionOn() ? 1 : 0);
+    if (At6668L1s::receptionOn())
         feedFrame(satId, frame);
 }
 
-void At6668L1s::feedFrame(unsigned satId, const uint8_t frame[32])
+void feedFrame(unsigned satId, const uint8_t frame[32])
 {
     // QzssDcr expects svId 1-10 (PRN 193-202). $QZQSM reports CASIC
     // satellite IDs (observed 56/61); svId only names the virtual
@@ -205,4 +208,5 @@ void At6668L1s::feedFrame(unsigned satId, const uint8_t frame[32])
         for (unsigned i = 0; i < 48; i++)
             QzssDcr::consumeByte(pkt[i]);
 }
+} // namespace
 #endif // L1S_AT6668

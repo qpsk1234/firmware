@@ -8,8 +8,8 @@
 #include "SPILock.h"
 #include "SafeFile.h"
 #include "concurrency/LockGuard.h"
-#ifdef TRACKER_T1000_E
-#include "gps/GPS.h" // l1sTick()
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
+#include "gps/GPS.h" // l1sTick() / gps wakeThread()
 #endif
 #ifdef L1S_AT6668
 #include "gps/At6668L1s.h" // applySettings()
@@ -152,7 +152,14 @@ void L1sCommandModule::replyStatus(const meshtastic_MeshPacket &mp, bool local, 
     loadRemote();
     unsigned w = settingsWord();
     unsigned min = w & 0x7f;
+#ifdef L1S_AT6668
+    // C6L: reception runs alongside standard GPS (fixed position does
+    // not stop it), but gps_mode DISABLED/NOT_PRESENT does.
+    bool en = min > 0 && min <= 120 &&
+              config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED;
+#else
     bool en = min > 0 && min <= 120 && !config.position.fixed_position;
+#endif
     char text[220];
 #ifdef L1S_AT6668
     snprintf(text, sizeof(text), "%s en=%u ch=%u dbg=%u remote=%u node=!%08lx", prefix, en ? 1 : 0, (w >> 9) & 7,
@@ -438,6 +445,13 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
         // both paths stay in sync.
 #ifdef L1S_AT6668
         At6668L1s::applySettings();
+        // Reception on/off takes effect in the GPS thread (IDLE vs
+        // sleep, init re-send); don't wait for its next 5 s park.
+        // Never wake it when gps_mode is DISABLED/NOT_PRESENT: L1S
+        // stays off then, and wakeThread() would resurrect the GPS
+        // thread that disable() parked.
+        if (gps && config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
+            gps->wakeThread();
 #else
         l1sTick();
 #endif
