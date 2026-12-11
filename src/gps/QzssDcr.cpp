@@ -40,6 +40,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <strings.h>
 #include <time.h>
 
 namespace QzssDcr
@@ -3173,6 +3174,25 @@ uint8_t effectiveChannel()
 #endif
 }
 
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
+// Local-only display channel when no posting channel is selected
+// (ch=0): the l1s-cmd settings channel if it exists, otherwise
+// NO_CHANNEL (no chat display at all). Never channel 0: a local
+// packet shown on the primary channel looks exactly like a post to
+// the shared primary channel (and a phone MQTT uplink could even
+// republish it), which is what ch=0 is meant to avoid.
+uint8_t localDisplayChannel()
+{
+    for (int i = 0; i < channelFile.channels_count; i++) {
+        const auto &channel = channels.getByIndex(i);
+        if (channel.role != meshtastic_Channel_Role_DISABLED && channel.has_settings &&
+            strcasecmp(channel.settings.name, "l1s-cmd") == 0)
+            return static_cast<uint8_t>(i);
+    }
+    return NO_CHANNEL;
+}
+#endif
+
 bool isQzssChannel(uint8_t index)
 {
     if (index >= channelFile.channels_count)
@@ -3435,8 +3455,16 @@ int32_t ForwardingThread::runOnce()
     }
 
     const auto &report = pendingReports.front();
+    // Re-check at send time: the posting channel may have been set to
+    // none (ch=0) after this report was queued. Never send on
+    // NO_CHANNEL (255) and never fall back to channel 0.
+    const uint8_t sendChannel = effectiveChannel();
+    if (sendChannel == NO_CHANNEL || !canForward()) {
+        pendingReports.clear();
+        return 1000;
+    }
     if (auto *packet = router->allocForSending()) {
-        packet->channel = effectiveChannel();
+        packet->channel = sendChannel;
         // Settings-app mode posts like the original l1s-t1000e firmware
         // (normal hop limit); QzssDcr forwarding alone stays hop_limit 0.
 #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
@@ -3543,10 +3571,15 @@ void publishFrame(const uint8_t *payload)
         return;
 
     const uint8_t postChannel = effectiveChannel();
-    // Without a posting channel (T1000-E with none selected in the settings
-    // app) still decode and show locally on the primary channel via
-    // sendToPhone only; canForward() keeps it off LoRa.
+    // Without a posting channel (ch=0) decode and show locally only:
+    // on the l1s-cmd channel via sendToPhone if it exists, otherwise
+    // no chat display. Never on channel 0 (see localDisplayChannel);
+    // canForward() keeps it off LoRa either way.
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
+    const uint8_t displayChannel = postChannel == NO_CHANNEL ? localDisplayChannel() : postChannel;
+#else
     const uint8_t displayChannel = postChannel == NO_CHANNEL ? 0 : postChannel;
+#endif
     const bool canPublish = chatBuffers && router && service;
     if (!canPublish)
         return;
@@ -3608,9 +3641,17 @@ void publishFrame(const uint8_t *payload)
 
     for (uint8_t i = 0; i < messages.count; ++i) {
         const auto mask = partBit(i + 1);
-        if (!report.displayComplete && !(report.displayedParts & mask) &&
-            publishChat({messages.text[i], messages.length[i]}, qzssNodeRegistered ? MICHIBIKI_NODE_NUM : nodeDB->getNodeNum(),
-                        displayChannel, false)) {
+        if (report.displayComplete || (report.displayedParts & mask))
+            continue;
+        if (displayChannel == NO_CHANNEL) {
+            // ch=0 and no l1s-cmd channel: no chat display anywhere.
+            // Mark displayed so dedup does not retry every reception;
+            // the screen wake / notification below still fires.
+            report.displayedParts |= mask;
+            recentCacheDirty.store(true);
+            displayed = true;
+        } else if (publishChat({messages.text[i], messages.length[i]},
+                                qzssNodeRegistered ? MICHIBIKI_NODE_NUM : nodeDB->getNodeNum(), displayChannel, false)) {
             report.displayedParts |= mask;
             recentCacheDirty.store(true);
             displayed = true;
