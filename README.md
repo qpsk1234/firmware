@@ -50,7 +50,7 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
 L1S の設定は**専用の設定アプリ（T1000-E L1S 設定アプリ）**で行う想定ですが、
 公式アプリから `l1s-cmd` チャネルへのテキストコマンドでも設定できます（後述）。
 
-- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261211.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
+- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261212.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
   能動的受信の時間指定と重複排除リセットはこの組み合わせで使えます（両方一緒に更新してください）
 - 設定アプリで、L1S 受信の有効／無効、USB 給電中常時受信、L1S 監視間隔、
   GPS 監視間隔、投稿先チャネル、能動的受信（1/3/5/10 分）、Debug、重複排除リセットを設定・確認できます
@@ -70,17 +70,18 @@ L1S の設定は**専用の設定アプリ（T1000-E L1S 設定アプリ）**で
 
 | コマンド | 意味 |
 |---|---|
-| `!help` | 機能説明を表示 |
+| `!help` / `!l1s help` | 機能説明を表示（既定は日本語） |
 | `!l1s ?` | 現在の設定を表示 |
 | `!l1s on` / `!l1s off` | L1S 受信の有効／無効 |
 | `!l1s min <0-120>` | 受信時間（分。0 で無効） |
 | `!l1s per <秒>` | GPS 更新間隔（0 で既定値） |
 | `!l1s usb on\|off` | USB 給電中は常時受信 |
-| `!l1s ch <0-7>` | 投稿先チャネル番号（0 で投稿なし） |
+| `!l1s ch <0-7>` | 投稿先チャネル番号（0 で投稿なし。手元表示は `l1s-cmd` のみで、チャネル0には出ません） |
 | `!l1s dbg on\|off` | Debug（重複排除の無効化） |
 | `!l1s act [1\|3\|5\|10]` | 能動的受信（分） |
 | `!l1s reset` | 重複排除キャッシュのリセット |
 | `!l1s remote on\|off` | LoRa 経由コマンドの許可（既定 OFF） |
+| `!l1s lang ja\|en` | 応答言語（既定 `ja`、保存されます） |
 | `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
 
 - 接続中のスマホからの投稿（ローカル）は常時受け付け、コマンドと応答は
@@ -91,7 +92,7 @@ L1S の設定は**専用の設定アプリ（T1000-E L1S 設定アプリ）**で
   キャストには対象指定 `@xxxx` が必須です。MQTT 由来のパケットは
   常に拒否します。応答は同じチャネルへ返します。
 - 設定値は設定アプリと同じ場所（マジック値）に保存されるので、
-  両方式を併用できます。リモート許可フラグは本体の
+  両方式を併用できます。リモート許可フラグと言語設定は本体の
   `/prefs/l1s_cmd.dat` に保存されます。
 - **注意**：`l1s-cmd` の PSK が漏れると、リモート許可中は到達範囲内の
   誰でも設定を変更できます（常時受信にしてバッテリーを枯らす等）。
@@ -102,8 +103,10 @@ Settings can also be changed with text commands from the official app
 instead of the dedicated settings app. Create a secondary channel named
 **`l1s-cmd`** (with your own random PSK; it is never auto-created) and
 post commands there; ordinary channel conversation is ignored.
-`!help` shows the command list, `!l1s ?` shows the current settings,
-and `on/off`, `min`, `per`, `usb`, `ch`, `dbg`, `act`, `reset` mirror
+`!help` / `!l1s help` shows the command list (Japanese by default;
+`!l1s lang en` switches replies to English, persisted), `!l1s ?`
+shows the current settings, and `on/off`, `min`, `per`, `usb`,
+`ch`, `dbg`, `act`, `reset` mirror
 the settings-app items above. Local posts (connected phone) are always
 accepted and neither the command nor the reply goes out over LoRa.
 LoRa (remote) commands are accepted only after a local
@@ -151,7 +154,7 @@ L1S 対応の変更は以下のファイルに集約されています（T1000-E
 | `src/mesh/MeshService.cpp` | メインループからの L1S tick 駆動 |
 | `src/modules/L1sCommandModule.cpp` / `.h` | `l1s-cmd` チャネルでのテキストコマンド設定（T1000-E のみ） |
 | `src/mesh/Router.cpp` | ローカル投稿のコマンドを LoRa へ漏らさない消費処理（T1000-E のみ） |
-| `docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
+| `docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
 
 ## ビルド方法
 
