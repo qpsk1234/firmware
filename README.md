@@ -47,10 +47,10 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
 
 設定アプリのリポジトリ：[qpsk1234/t1000e-l1s-tool](https://github.com/qpsk1234/t1000e-l1s-tool)
 
-L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用の設定アプリ
-（T1000-E L1S 設定アプリ）で行う想定**です。
+L1S の設定は**専用の設定アプリ（T1000-E L1S 設定アプリ）**で行う想定ですが、
+公式アプリから `l1s-cmd` チャネルへのテキストコマンドでも設定できます（後述）。
 
-- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261209.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261209.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
+- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261211.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
   能動的受信の時間指定と重複排除リセットはこの組み合わせで使えます（両方一緒に更新してください）
 - 設定アプリで、L1S 受信の有効／無効、USB 給電中常時受信、L1S 監視間隔、
   GPS 監視間隔、投稿先チャネル、能動的受信（1/3/5/10 分）、Debug、重複排除リセットを設定・確認できます
@@ -60,6 +60,81 @@ L1S の設定は、通常の Meshtastic 公式アプリではなく、**専用�
 設定値は本体フラッシュの Meshtastic 設定領域に保存されます
 （`PositionConfig.gps_attempt_time` のマジック値 `0x4C53xxxx` と
 `gps_update_interval`）。アプリ側には保存されません。
+
+### チャネルコマンドによる設定（公式アプリのみ） / Channel commands (official app only)
+
+専用設定アプリの代わりに、公式アプリからテキストコマンドでも設定できます。
+公式アプリでセカンダリチャネル **`l1s-cmd`** を作成し（PSK は自分で決めた
+ランダムなもの。チャネルは自動作成されません）、そのチャネルへ投稿します。
+通常チャネルでの会話には反応しません。
+
+| コマンド | 意味 |
+|---|---|
+| `!help` | 機能説明を表示 |
+| `!l1s ?` | 現在の設定を表示 |
+| `!l1s on` / `!l1s off` | L1S 受信の有効／無効 |
+| `!l1s min <0-120>` | 受信時間（分。0 で無効） |
+| `!l1s per <秒>` | GPS 更新間隔（0 で既定値） |
+| `!l1s usb on\|off` | USB 給電中は常時受信 |
+| `!l1s ch <0-7>` | 投稿先チャネル番号（0 で投稿なし） |
+| `!l1s dbg on\|off` | Debug（重複排除の無効化） |
+| `!l1s act [1\|3\|5\|10]` | 能動的受信（分） |
+| `!l1s reset` | 重複排除キャッシュのリセット |
+| `!l1s remote on\|off` | LoRa 経由コマンドの許可（既定 OFF） |
+| `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
+
+- 接続中のスマホからの投稿（ローカル）は常時受け付け、コマンドと応答は
+  LoRa へ送信されません（スマホ宛てのみ）。
+- LoRa 経由（リモート）のコマンドは、`!l1s remote on` で許可したときだけ
+  受け付けます。許可の ON/OFF 自体はローカル投稿でのみ変更でき、
+  リモートから許可を有効化することはできません。リモートのブロード
+  キャストには対象指定 `@xxxx` が必須です。MQTT 由来のパケットは
+  常に拒否します。応答は同じチャネルへ返します。
+- 設定値は設定アプリと同じ場所（マジック値）に保存されるので、
+  両方式を併用できます。リモート許可フラグは本体の
+  `/prefs/l1s_cmd.dat` に保存されます。
+- **注意**：`l1s-cmd` の PSK が漏れると、リモート許可中は到達範囲内の
+  誰でも設定を変更できます（常時受信にしてバッテリーを枯らす等）。
+  PSK は推測できないものにし、このチャネルの MQTT uplink/downlink は
+  無効にしてください。使わないときは `!l1s remote off` に戻すのが安全です。
+
+Settings can also be changed with text commands from the official app
+instead of the dedicated settings app. Create a secondary channel named
+**`l1s-cmd`** (with your own random PSK; it is never auto-created) and
+post commands there; ordinary channel conversation is ignored.
+`!help` shows the command list, `!l1s ?` shows the current settings,
+and `on/off`, `min`, `per`, `usb`, `ch`, `dbg`, `act`, `reset` mirror
+the settings-app items above. Local posts (connected phone) are always
+accepted and neither the command nor the reply goes out over LoRa.
+LoRa (remote) commands are accepted only after a local
+`!l1s remote on` (default off); the toggle itself is local-only, remote
+broadcasts must name their target with `@xxxx`, and MQTT-origin packets
+are always rejected. Values are stored in the same magic word the
+settings app writes, so both methods can be mixed. If the `l1s-cmd`
+PSK leaks, anyone in range can change settings while remote access is
+on: use an unguessable PSK, keep MQTT uplink/downlink off for this
+channel, and turn remote access back off when not needed.
+
+災危通報の投稿は、カテゴリ・発表時刻・警報種別・地域を改行して表示します。
+地域名がコード表にない場合は `地域名不明(コード1234)` のようにコードも
+表示します。長文の分割は従来通り先頭行の `DCR (1/2)` 形式です。
+
+```
+DCR 海上警報
+12/11 11:35 発表
+■海上風警報:
+瀬戸内海
+■海上濃霧警報:
+関東海域北部
+関東海域南部
+■海上着氷警報:
+北海道東方海上
+```
+
+DCR posts are line-oriented (category, issued time, then a
+`■<warning>:` heading with one region per line); unlisted region codes
+are shown as `地域名不明(コード1234)`. Multipart posts keep the
+`DCR (1/2)` suffix on the first line.
 
 ## T1000-E 向けビルドで対象となる source
 
@@ -74,7 +149,9 @@ L1S 対応の変更は以下のファイルに集約されています（T1000-E
 | `src/gps/QzssDcr.cpp` / `QzssDcr.h` | t-miura 氏の日本語展開・重複排除・投稿（T1000-E 向け制御は `#ifdef TRACKER_T1000_E`） |
 | `src/modules/AdminModule.cpp` | L1S 設定保存の即時反映（再起動なし）と config ack |
 | `src/mesh/MeshService.cpp` | メインループからの L1S tick 駆動 |
-| `docs/T1000-E-Mesh-L1S-l1s-develop-20261209.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
+| `src/modules/L1sCommandModule.cpp` / `.h` | `l1s-cmd` チャネルでのテキストコマンド設定（T1000-E のみ） |
+| `src/mesh/Router.cpp` | ローカル投稿のコマンドを LoRa へ漏らさない消費処理（T1000-E のみ） |
+| `docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
 
 ## ビルド方法
 
