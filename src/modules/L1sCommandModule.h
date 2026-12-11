@@ -1,14 +1,15 @@
 #pragma once
 #include "configuration.h"
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 #include "SinglePortModule.h"
 
 /**
  * L1S settings via text commands on a dedicated channel ("l1s-cmd").
  *
- * T1000-E only: the settings this controls (the gps_attempt_time magic
- * value interpreted by src/gps/L1s.h) exist only on that device, and
- * screen devices keep their original QzssDcr UI toggles instead.
+ * T1000-E and C6L+U190 (L1S_AT6668): the settings this controls are the
+ * gps_attempt_time magic value (src/gps/L1s.h on T1000-E,
+ * src/gps/At6668L1s.cpp on C6L). Other screen devices keep their
+ * original QzssDcr UI toggles instead.
  *
  * Local posts (connected phone, official app) are always accepted.
  * Commands received over LoRa are accepted only after remote access is
@@ -43,4 +44,4 @@ class L1sCommandModule : public SinglePortModule
 };
 
 extern L1sCommandModule *l1sCommandModule;
-#endif // TRACKER_T1000_E
+#endif // TRACKER_T1000_E || L1S_AT6668

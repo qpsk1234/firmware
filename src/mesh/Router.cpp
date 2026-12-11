@@ -533,14 +533,14 @@ ErrorCode Router::sendLocal(meshtastic_MeshPacket *p, RxSource src)
         packetPool.release(p);
         return ERRNO_DISABLED;
     } else {
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
         // L1S settings commands posted by the connected phone on the
         // dedicated "l1s-cmd" channel are for this node only: deliver
         // locally (L1sCommandModule handles them) and do not transmit
         // them over LoRa, where they would leak the settings channel
         // traffic to the whole mesh and could trigger other nodes.
-        // Minimal upstream change, T1000-E only. / 設定コマンドを
-        // LoRaへ漏らさないための最小限の差し込み（T1000-Eのみ）。
+        // Minimal upstream change, command-posting devices only. /
+        // 設定コマンドをLoRaへ漏らさないための最小限の差し込み。
         if (src == RX_SRC_USER && isBroadcast(p->to) &&
             p->which_payload_variant == meshtastic_MeshPacket_decoded_tag &&
             p->decoded.portnum == meshtastic_PortNum_TEXT_MESSAGE_APP && p->channel < channels.getNumChannels() &&

@@ -1,5 +1,5 @@
 #include "configuration.h"
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 #include "Channels.h"
 #include "FSCommon.h"
 #include "L1sCommandModule.h"
@@ -8,7 +8,13 @@
 #include "SPILock.h"
 #include "SafeFile.h"
 #include "concurrency/LockGuard.h"
+#ifdef TRACKER_T1000_E
 #include "gps/GPS.h" // l1sTick()
+#endif
+#ifdef L1S_AT6668
+#include "gps/At6668L1s.h" // applySettings()
+#include "gps/QzssDcr.h"  // resetDedupCache()
+#endif
 
 #include <cctype>
 #include <cstdlib>
@@ -148,11 +154,16 @@ void L1sCommandModule::replyStatus(const meshtastic_MeshPacket &mp, bool local, 
     unsigned min = w & 0x7f;
     bool en = min > 0 && min <= 120 && !config.position.fixed_position;
     char text[220];
+#ifdef L1S_AT6668
+    snprintf(text, sizeof(text), "%s en=%u ch=%u dbg=%u remote=%u node=!%08lx", prefix, en ? 1 : 0, (w >> 9) & 7,
+             (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0, (unsigned long)nodeDB->getNodeNum());
+#else
     snprintf(text, sizeof(text),
              "%s en=%u min=%u per=%lus usb=%u ch=%u dbg=%u remote=%u node=!%08lx",
              prefix, en ? 1 : 0, min, (unsigned long)config.position.gps_update_interval,
              (w & 0x100) ? 1 : 0, (w >> 9) & 7, (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0,
              (unsigned long)nodeDB->getNodeNum());
+#endif
     reply(mp, local, text);
 }
 
@@ -263,6 +274,17 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
 
     if (isHelp) {
         reply(mp, local,
+#ifdef L1S_AT6668
+              "[QZSS] L1S help (C6L+U190): post on the l1s-cmd channel\n"
+              "!l1s ? - status / !help - this help\n"
+              "!l1s on|off - reception on/off (continuous, USB powered)\n"
+              "!l1s ch <0-7> - posting channel (0=none, local display only)\n"
+              "!l1s dbg on|off - debug (dedup bypass)\n"
+              "!l1s reset - reset dedup cache\n"
+              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
+              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
+              "MQTT-origin commands are rejected.");
+#else
               "[QZSS] L1S help: post on the l1s-cmd channel\n"
               "!l1s ? - status / !help - this help\n"
               "!l1s on|off - reception on/off\n"
@@ -276,6 +298,7 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
               "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
               "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
               "MQTT-origin commands are rejected.");
+#endif
         return ProcessMessage::CONTINUE;
     }
     const char *cmd = i < ntok ? tok[i] : "?";
@@ -286,7 +309,11 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
 
     auto usage = [&]() {
         reply(mp, local,
+#ifdef L1S_AT6668
+              "[QZSS] L1S usage: !l1s [@xxxx] on|off|ch <0-7>|dbg on|off|reset|remote on|off|?");
+#else
               "[QZSS] L1S usage: !l1s [@xxxx] on|off|min <0-120>|per <sec>|usb on|off|ch <0-7>|dbg on|off|act [1|3|5|10]|reset|remote on|off|?");
+#endif
     };
 
     if (!strcmp(cmd, "?") || !strcasecmp(cmd, "status")) {
@@ -326,7 +353,17 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
             lastMinutes = w & 0x7f;
         w &= ~0x7fu;
         changed = true;
-    } else if (!strcasecmp(cmd, "min")) {
+    }
+#ifdef L1S_AT6668
+    else if (!strcasecmp(cmd, "min") || !strcasecmp(cmd, "per") || !strcasecmp(cmd, "usb") ||
+             !strcasecmp(cmd, "act")) {
+        // Continuous USB-powered reception: no minutes/interval/active
+        // window to configure on C6L.
+        usage();
+        return ProcessMessage::CONTINUE;
+    }
+#endif
+    else if (!strcasecmp(cmd, "min")) {
         unsigned v;
         if (!parseUInt(arg, 120, v)) {
             usage();
@@ -380,8 +417,14 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
         w = (w & ~(0x4000u | 0x1000u | 0x80u)) | 0x4000u | ((code & 1) << 7) | ((code >> 1) << 12);
         changed = trigger = true;
     } else if (!strcasecmp(cmd, "reset")) {
+#ifdef L1S_AT6668
+        bool ok = QzssDcr::resetDedupCache();
+        reply(mp, local, ok ? "[QZSS] L1S dedup cache reset" : "[QZSS] L1S dedup cache reset failed (not ready)");
+        return ProcessMessage::CONTINUE;
+#else
         w |= 0x8000u;
         changed = trigger = true;
+#endif
     } else {
         usage();
         return ProcessMessage::CONTINUE;
@@ -393,11 +436,15 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
         // saving, so a persisted trigger cannot re-fire after reboot.
         // This is the same settings word the settings app writes, so
         // both paths stay in sync.
+#ifdef L1S_AT6668
+        At6668L1s::applySettings();
+#else
         l1sTick();
+#endif
         nodeDB->saveToDisk(SEGMENT_CONFIG);
     }
     (void)trigger;
     replyStatus(mp, local, "[QZSS] L1S ok");
     return ProcessMessage::CONTINUE;
 }
-#endif // TRACKER_T1000_E
+#endif // TRACKER_T1000_E || L1S_AT6668

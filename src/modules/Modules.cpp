@@ -59,8 +59,11 @@
 #include "modules/RepeatScalingModule.h"
 #endif
 #include "modules/TextMessageModule.h"
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 #include "modules/L1sCommandModule.h"
+#endif
+#ifdef L1S_AT6668
+#include "gps/At6668L1s.h"
 #endif
 #if !MESHTASTIC_EXCLUDE_TRACEROUTE
 #include "modules/TraceRouteModule.h"
@@ -208,8 +211,11 @@ void setupModules()
 #endif
 #if !MESHTASTIC_EXCLUDE_TEXTMESSAGE
     textMessageModule = new TextMessageModule();
-#ifdef TRACKER_T1000_E
+#if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
     l1sCommandModule = new L1sCommandModule();
+#endif
+#ifdef L1S_AT6668
+    at6668L1s = new At6668L1s();
 #endif
 #endif
 #if !MESHTASTIC_EXCLUDE_TRACEROUTE
