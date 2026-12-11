@@ -1,0 +1,403 @@
+#include "configuration.h"
+#ifdef TRACKER_T1000_E
+#include "Channels.h"
+#include "FSCommon.h"
+#include "L1sCommandModule.h"
+#include "MeshService.h"
+#include "NodeDB.h"
+#include "SPILock.h"
+#include "SafeFile.h"
+#include "concurrency/LockGuard.h"
+#include "gps/GPS.h" // l1sTick()
+
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+
+L1sCommandModule *l1sCommandModule;
+
+// Dedicated settings channel. It is never auto-created: if no channel
+// with this name exists, commands are simply not accepted (the user
+// creates it in the official app with their own PSK).
+static const char *CMD_CHANNEL = "l1s-cmd";
+static const char *REMOTE_FILE = "/prefs/l1s_cmd.dat";
+static const uint32_t REMOTE_MAGIC = 0x4c31434d; // "L1CM"
+
+struct RemoteRecord {
+    uint32_t magic;
+    uint8_t version;
+    uint8_t remoteAllowed;
+    uint8_t reserved[2];
+};
+
+L1sCommandModule::L1sCommandModule() : SinglePortModule("l1s-cmd", meshtastic_PortNum_TEXT_MESSAGE_APP)
+{
+    boundChannel = CMD_CHANNEL;
+    // loopbackOk stays false: locally generated packets (our own
+    // replies, RX_SRC_LOCAL) must not be re-processed as commands.
+    // Phone posts arrive as RX_SRC_USER and are not gated by it.
+}
+
+void L1sCommandModule::loadRemote()
+{
+    if (remoteLoaded)
+        return;
+    remoteLoaded = true;
+    remoteAllowed = false; // default: local only
+#ifdef FSCom
+    RemoteRecord record = {};
+    size_t bytesRead = 0;
+    {
+        concurrency::LockGuard guard(spiLock);
+        if (!FSCom.exists(REMOTE_FILE))
+            return;
+        auto file = FSCom.open(REMOTE_FILE, FILE_O_READ);
+        if (!file)
+            return;
+        bytesRead = file.read(reinterpret_cast<uint8_t *>(&record), sizeof(record));
+        file.close();
+    }
+    if (bytesRead == sizeof(record) && record.magic == REMOTE_MAGIC && record.version == 1)
+        remoteAllowed = record.remoteAllowed != 0;
+#endif
+}
+
+bool L1sCommandModule::saveRemote()
+{
+#ifdef FSCom
+    const RemoteRecord record = {REMOTE_MAGIC, 1, static_cast<uint8_t>(remoteAllowed ? 1 : 0), {0, 0}};
+    {
+        concurrency::LockGuard guard(spiLock);
+        FSCom.mkdir("/prefs");
+    }
+    auto file = SafeFile(REMOTE_FILE, true);
+    return file.write(reinterpret_cast<const uint8_t *>(&record), sizeof(record)) == sizeof(record) && file.close();
+#else
+    return true;
+#endif
+}
+
+bool L1sCommandModule::alreadySeen(uint32_t from, uint32_t id)
+{
+    if (!id)
+        return false;
+    for (auto &s : seen) {
+        if (s.from == from && s.id == id)
+            return true;
+    }
+    seen[seenIdx] = {from, id};
+    seenIdx = (seenIdx + 1) % 16;
+    return false;
+}
+
+void L1sCommandModule::reply(const meshtastic_MeshPacket &mp, bool local, const char *text)
+{
+    if (!service || !router)
+        return;
+    // Split long replies (e.g. !help) at line boundaries into
+    // <=180-byte packets so nothing is truncated by the payload size.
+    const char *p = text;
+    while (*p) {
+        unsigned len = strlen(p);
+        if (len > 180) {
+            len = 180;
+            while (len && p[len] != '\n')
+                len--;
+            if (!len) { // no newline in range: hard split on a UTF-8 boundary
+                len = 180;
+                while (len && (p[len] & 0xc0) == 0x80)
+                    len--;
+            }
+        }
+        auto packet = router->allocForSending();
+        if (!packet)
+            return;
+        packet->channel = mp.channel;
+        packet->to = NODENUM_BROADCAST;
+        packet->want_ack = false;
+        packet->decoded.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
+        auto &body = packet->decoded.payload;
+        body.size = snprintf((char *)body.bytes, sizeof(body.bytes), "%.*s", (int)len, p);
+        if (local) {
+            // Phone only, like the L1SSTAT diagnostics: a local command
+            // and its reply never go out over LoRa (Router::sendLocal
+            // consumes the command itself).
+            service->sendToPhone(packet);
+        } else {
+            // Remote command: answer on the same channel so the sender
+            // can see the result. The "[QZSS]" prefix never matches the
+            // command prefixes, so replies cannot loop.
+            service->sendToMesh(packet, RX_SRC_LOCAL, true);
+        }
+        p += len;
+        if (*p == '\n')
+            p++;
+    }
+}
+
+static unsigned settingsWord()
+{
+    unsigned w = config.position.gps_attempt_time;
+    return (w >> 16) == 0x4c53 ? w : 0x4c530000u;
+}
+
+void L1sCommandModule::replyStatus(const meshtastic_MeshPacket &mp, bool local, const char *prefix)
+{
+    loadRemote();
+    unsigned w = settingsWord();
+    unsigned min = w & 0x7f;
+    bool en = min > 0 && min <= 120 && !config.position.fixed_position;
+    char text[220];
+    snprintf(text, sizeof(text),
+             "%s en=%u min=%u per=%lus usb=%u ch=%u dbg=%u remote=%u node=!%08lx",
+             prefix, en ? 1 : 0, min, (unsigned long)config.position.gps_update_interval,
+             (w & 0x100) ? 1 : 0, (w >> 9) & 7, (w & 0x2000) ? 1 : 0, remoteAllowed ? 1 : 0,
+             (unsigned long)nodeDB->getNodeNum());
+    reply(mp, local, text);
+}
+
+static bool parseOnOff(const char *s, bool &out)
+{
+    if (!s)
+        return false;
+    if (!strcasecmp(s, "on") || !strcmp(s, "1") || !strcasecmp(s, "true")) {
+        out = true;
+        return true;
+    }
+    if (!strcasecmp(s, "off") || !strcmp(s, "0") || !strcasecmp(s, "false")) {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+static bool parseUInt(const char *s, unsigned max, unsigned &out)
+{
+    if (!s || !*s)
+        return false;
+    char *end = nullptr;
+    long v = strtol(s, &end, 10);
+    if (!end || *end || v < 0 || (unsigned)v > max)
+        return false;
+    out = (unsigned)v;
+    return true;
+}
+
+ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
+{
+    // Explicit channel check: boundChannel is bypassed for packets from
+    // the local interface (mp.from == 0), so without this a command
+    // typed on the primary channel would also run.
+    if (mp.channel >= channels.getNumChannels())
+        return ProcessMessage::CONTINUE;
+    const auto &ch = channels.getByIndex(mp.channel);
+    if (ch.role == meshtastic_Channel_Role_DISABLED || strcasecmp(ch.settings.name, CMD_CHANNEL) != 0)
+        return ProcessMessage::CONTINUE;
+
+    char buf[200];
+    unsigned len = mp.decoded.payload.size;
+    if (len >= sizeof(buf))
+        len = sizeof(buf) - 1;
+    memcpy(buf, mp.decoded.payload.bytes, len);
+    buf[len] = '\0';
+    const bool isHelp = strncasecmp(buf, "!help", 5) == 0 && (!buf[5] || isspace((unsigned char)buf[5]));
+    if (!isHelp && (strncasecmp(buf, "!l1s", 4) != 0 || (buf[4] && !isspace((unsigned char)buf[4]))))
+        return ProcessMessage::CONTINUE;
+
+    const bool local = currentRequestSource == RX_SRC_USER || mp.from == 0;
+    if (currentRequestSource == RX_SRC_LOCAL)
+        return ProcessMessage::CONTINUE; // our own generated packet
+    if (!local) {
+        // Remote: LoRa only. MQTT-origin packets (directly from the
+        // broker, or rebroadcast by a gateway with via_mqtt set) are
+        // never accepted, so the settings channel cannot be driven
+        // from the internet.
+        if (mp.via_mqtt || mp.transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_MQTT)
+            return ProcessMessage::CONTINUE;
+        if (isFromUs(&mp))
+            return ProcessMessage::CONTINUE; // our own command relayed back
+    }
+    // De-duplicate relays of the same packet (local posts are keyed by
+    // our own node number, which is what a relayed copy carries).
+    uint32_t fromKey = local ? nodeDB->getNodeNum() : mp.from;
+    if (alreadySeen(fromKey, mp.id))
+        return ProcessMessage::CONTINUE;
+
+    // Tokenize: !l1s [@target] <command> [arg]
+    char *save = nullptr;
+    char *tok[4] = {};
+    unsigned ntok = 0;
+    for (char *t = strtok_r(buf, " \t\r\n", &save); t && ntok < 4; t = strtok_r(nullptr, " \t\r\n", &save))
+        tok[ntok++] = t;
+    unsigned i = 1; // tok[0] is "!l1s"
+    bool targeted = false;
+    if (i < ntok && tok[i][0] == '@') {
+        // Target short ID (@xxxx, last 4 hex of the node number) or
+        // full ID (@xxxxxxxx). A command for another node is ignored
+        // silently so several T1000-E on the same channel do not all
+        // react (or all reply).
+        char *end = nullptr;
+        unsigned long v = strtoul(tok[i] + 1, &end, 16);
+        if (!end || *end || end == tok[i] + 1)
+            return ProcessMessage::CONTINUE;
+        uint32_t me = nodeDB->getNodeNum();
+        if (v != me && v != (me & 0xffff))
+            return ProcessMessage::CONTINUE;
+        targeted = true;
+        i++;
+    }
+    if (!local) {
+        loadRemote();
+        if (!remoteAllowed)
+            return ProcessMessage::CONTINUE; // silent: do not reveal the channel is listened to
+        // Broadcast remote commands must name their target; a unicast
+        // packet to this node is already targeted.
+        if (!targeted && isBroadcast(mp.to))
+            return ProcessMessage::CONTINUE;
+        // Rate limit: at most one remote command per 5 seconds.
+        uint32_t now = millis();
+        if (lastRemoteMs && uint32_t(now - lastRemoteMs) < 5000UL)
+            return ProcessMessage::CONTINUE;
+        lastRemoteMs = now;
+    }
+
+    if (isHelp) {
+        reply(mp, local,
+              "[QZSS] L1S help: post on the l1s-cmd channel\n"
+              "!l1s ? - status / !help - this help\n"
+              "!l1s on|off - reception on/off\n"
+              "!l1s min <0-120> - reception minutes\n"
+              "!l1s per <sec> - GPS update interval (0=default)\n"
+              "!l1s usb on|off - continuous while USB powered\n"
+              "!l1s ch <0-7> - posting channel (0=none)\n"
+              "!l1s dbg on|off - debug (dedup bypass)\n"
+              "!l1s act [1|3|5|10] - active reception minutes\n"
+              "!l1s reset - reset dedup cache\n"
+              "!l1s remote on|off - allow LoRa commands (local only to change, default off)\n"
+              "!l1s @xxxx <cmd> - target node (required for remote broadcast)\n"
+              "MQTT-origin commands are rejected.");
+        return ProcessMessage::CONTINUE;
+    }
+    const char *cmd = i < ntok ? tok[i] : "?";
+    const char *arg = i + 1 < ntok ? tok[i + 1] : nullptr;
+    unsigned w = settingsWord();
+    bool changed = false;
+    bool trigger = false;
+
+    auto usage = [&]() {
+        reply(mp, local,
+              "[QZSS] L1S usage: !l1s [@xxxx] on|off|min <0-120>|per <sec>|usb on|off|ch <0-7>|dbg on|off|act [1|3|5|10]|reset|remote on|off|?");
+    };
+
+    if (!strcmp(cmd, "?") || !strcasecmp(cmd, "status")) {
+        replyStatus(mp, local, "[QZSS] L1S");
+        return ProcessMessage::CONTINUE;
+    }
+    if (!strcasecmp(cmd, "help")) {
+        usage();
+        return ProcessMessage::CONTINUE;
+    }
+    if (!strcasecmp(cmd, "remote")) {
+        bool on;
+        if (!parseOnOff(arg, on)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        if (!local) {
+            // The remote-access toggle itself is local-only: a remote
+            // sender must never be able to enable (or keep) its own
+            // access.
+            reply(mp, local, "[QZSS] L1S remote toggle is local-only");
+            return ProcessMessage::CONTINUE;
+        }
+        loadRemote();
+        remoteAllowed = on;
+        if (!saveRemote())
+            LOG_WARN("L1S command: failed to save remote-access flag");
+        replyStatus(mp, local, "[QZSS] L1S ok");
+        return ProcessMessage::CONTINUE;
+    }
+    if (!strcasecmp(cmd, "on")) {
+        if ((w & 0x7f) == 0)
+            w = (w & ~0x7fu) | (lastMinutes & 0x7f);
+        changed = true;
+    } else if (!strcasecmp(cmd, "off")) {
+        if (w & 0x7f)
+            lastMinutes = w & 0x7f;
+        w &= ~0x7fu;
+        changed = true;
+    } else if (!strcasecmp(cmd, "min")) {
+        unsigned v;
+        if (!parseUInt(arg, 120, v)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        w = (w & ~0x7fu) | v;
+        if (v)
+            lastMinutes = v;
+        changed = true;
+    } else if (!strcasecmp(cmd, "per")) {
+        unsigned v;
+        if (!parseUInt(arg, 86400, v) || (v && v < 10)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        config.position.gps_update_interval = v;
+        changed = true;
+    } else if (!strcasecmp(cmd, "usb") || !strcasecmp(cmd, "dbg")) {
+        bool on;
+        if (!parseOnOff(arg, on)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        unsigned bit = !strcasecmp(cmd, "usb") ? 0x100u : 0x2000u;
+        w = on ? (w | bit) : (w & ~bit);
+        changed = true;
+    } else if (!strcasecmp(cmd, "ch")) {
+        unsigned v;
+        if (!parseUInt(arg, 7, v)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        w = (w & ~(7u << 9)) | (v << 9);
+        changed = true;
+    } else if (!strcasecmp(cmd, "act")) {
+        unsigned v = 1;
+        if (arg && !parseUInt(arg, 10, v)) {
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        unsigned code;
+        switch (v) {
+        case 1: code = 0; break;
+        case 3: code = 1; break;
+        case 5: code = 2; break;
+        case 10: code = 3; break;
+        default:
+            usage();
+            return ProcessMessage::CONTINUE;
+        }
+        w = (w & ~(0x4000u | 0x1000u | 0x80u)) | 0x4000u | ((code & 1) << 7) | ((code >> 1) << 12);
+        changed = trigger = true;
+    } else if (!strcasecmp(cmd, "reset")) {
+        w |= 0x8000u;
+        changed = trigger = true;
+    } else {
+        usage();
+        return ProcessMessage::CONTINUE;
+    }
+
+    if (changed) {
+        config.position.gps_attempt_time = w;
+        // Consume act/reset trigger bits (and apply the setting) before
+        // saving, so a persisted trigger cannot re-fire after reboot.
+        // This is the same settings word the settings app writes, so
+        // both paths stay in sync.
+        l1sTick();
+        nodeDB->saveToDisk(SEGMENT_CONFIG);
+    }
+    (void)trigger;
+    replyStatus(mp, local, "[QZSS] L1S ok");
+    return ProcessMessage::CONTINUE;
+}
+#endif // TRACKER_T1000_E
