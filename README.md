@@ -181,16 +181,23 @@ L1S 災危通報を受信できます。
   `$QZQSM` が出力されません（実機確認済み）。更新は公式手順
   （GnssToolKit3）で行ってください。起動時に版数をログへ出します
   （`AT6668 firmware: SW=URANUS6,...`）
-- **受信方式**：Grove UART（115200 8N1）は L1S 専用モジュール
-  （`src/gps/At6668L1s.cpp`）が所有し、起動毎に `$PCAS04,FF`＋
-  CFG-MSG（`$QZQSM` 周期出力）＋`$PCAS06,0` を送ります。`$QZQSM` の
-  63桁hex（250ビットフレーム＋末尾2bitパディング）を QzssDcr へ
-  渡し、日本語展開・重複排除・投稿は T1000-E と共通です。C6L は
-  常時給電前提なので間欠受信はなく、常時受信です
-- **標準 GPS との競合**：UART を L1S 専用モジュールが所有するため、
-  このビルドでは標準 GPS サブシステムを無効化しています
-  （`HAS_GPS=0`）。**U190 からノード位置は取得できません**。
-  位置共有が必要な場合は固定位置設定などを使ってください
+- **受信方式**：Grove UART（115200 8N1）は標準 GPS サブシステムが
+  所有し、U190 の NMEA でノード位置・時刻を取得します。同じ UART に
+  流れる `$QZQSM` を `GPS::whileActive()` で横取りして
+  `src/gps/At6668L1s.cpp` のパーサへ渡し、63桁hex（250ビット
+  フレーム＋末尾2bitパディング）を QzssDcr へ渡します。日本語展開・
+  重複排除・投稿は T1000-E と共通です。C6L は常時給電前提なので
+  間欠受信はなく、位置更新の合間も UART を読み続けて常時受信します
+- **標準 GPS との共存**：U190 はプローブで ATGM336H 経路
+  （`HW=ATGM336H` / `SW=URANUS6`）になりますが、標準の初期化
+  （CAS CFG-NAVX、航法システム7で QZSS を含まない）を送ると
+  L1S 追尾が落ち、再捕捉に数分かかります（実機確認済み）。この
+  ビルドでは初期化を `$PCAS04,FF`（全衛星系）＋RMC/GGA のみ＋
+  CFG-MSG（`$QZQSM` 周期出力）＋`$PCAS06,0` に差し替えており、
+  起動時も `$QZQSM` が60秒途絶えたときの再送でも、L1S 追尾を
+  落とす設定は送りません。位置情報は U190 から取得できます。
+  ただし `gps_mode` が DISABLED / NOT_PRESENT のときは L1S 受信も
+  止まります（u-blox M10 の QzssDcr と同じ結合です）
 - **投稿ポリシー**：T1000-E に揃えています。`QZSS-DCR` チャネルは
   自動作成せず、指定したチャネルにのみ投稿します。指定なし
   （`ch 0`）の場合は LoRa へ投稿せず、手元表示のみです。
@@ -225,12 +232,21 @@ Michibiki L1S disaster reports. Wiring is a straight Grove cable
 (C6L G5=TX -> U190 RX, G4=RX <- U190 TX, 5V/GND via Grove).
 The U190 needs URANUS6 **V6.3.8.0 or later**: V6.3.2.0 ACKs the setup
 commands but never tracks L1S and emits no `$QZQSM` (verified on
-hardware); the version is logged at boot. A dedicated module
-(`src/gps/At6668L1s.cpp`) owns the Grove UART (115200 8N1), sends
-`$PCAS04,FF` + CFG-MSG (periodic `$QZQSM`) + `$PCAS06,0` at start,
-and feeds the 250-bit frames to QzssDcr; reception is continuous
-(USB powered). The standard GPS subsystem is disabled in this build
-(`HAS_GPS=0`), so the node gets **no position from the U190**.
+hardware); the version is logged at boot. The standard GPS subsystem
+owns the Grove UART (115200 8N1) and takes node position/time from
+the U190's NMEA, while `$QZQSM` lines on the same UART are hooked in
+`GPS::whileActive()` and parsed by `src/gps/At6668L1s.cpp` into
+250-bit frames for QzssDcr; reception is continuous (USB powered,
+the UART keeps being read between position updates). The U190
+probes as ATGM336H (`HW=ATGM336H` / `SW=URANUS6`), but the stock
+init (CAS CFG-NAVX, navigation system 7 without QZSS) drops L1S
+tracking and re-acquisition takes minutes (verified on hardware),
+so this build replaces it with `$PCAS04,FF` (all constellations) +
+RMC/GGA only + CFG-MSG (periodic `$QZQSM`) + `$PCAS06,0`, and never
+sends anything that drops L1S tracking, at boot or when re-sending
+init after 60 s without `$QZQSM`. Position comes from the U190;
+note L1S reception also stops when `gps_mode` is DISABLED or
+NOT_PRESENT (same coupling as the u-blox M10 QzssDcr path).
 Posting follows the T1000-E policy: no auto-created `QZSS-DCR`
 channel, post only to the selected channel, none selected = local
 display only (also avoids double-posting when a T1000-E receives the
