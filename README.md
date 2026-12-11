@@ -26,7 +26,8 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
 重複排除に効きます。
 
 以下、Meshtastic 公式 README の前に、この Fork の対応内容と設定方法を
-記載します。
+記載します。解析結果と仕様のまとめは [docs/L1S-SPEC.md](docs/L1S-SPEC.md)
+を参照してください（T1000-E / C6L+U190 共通、日本語＋英語要約）。
 
 ## 対応内容の概要
 
@@ -50,7 +51,7 @@ T1000-E では `QZSS-DCR` チャネルを作成しません（多くのノード
 L1S の設定は**専用の設定アプリ（T1000-E L1S 設定アプリ）**で行う想定ですが、
 公式アプリから `l1s-cmd` チャネルへのテキストコマンドでも設定できます（後述）。
 
-- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261211.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
+- **対応する版の組み合わせ：Firmware l1s-develop（[T1000-E-Mesh-L1S-l1s-develop-20261212.uf2](https://github.com/qpsk1234/firmware/blob/l1s-develop/docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2)）＋ 設定アプリ v2.4（[T1000eL1sTool-v2.4.apk](https://github.com/qpsk1234/t1000e-l1s-tool/blob/master/T1000eL1sTool-v2.4.apk)）。**
   能動的受信の時間指定と重複排除リセットはこの組み合わせで使えます（両方一緒に更新してください）
 - 設定アプリで、L1S 受信の有効／無効、USB 給電中常時受信、L1S 監視間隔、
   GPS 監視間隔、投稿先チャネル、能動的受信（1/3/5/10 分）、Debug、重複排除リセットを設定・確認できます
@@ -152,9 +153,9 @@ L1S 対応の変更は以下のファイルに集約されています（T1000-E
 | `src/gps/QzssDcr.cpp` / `QzssDcr.h` | t-miura 氏の日本語展開・重複排除・投稿（T1000-E 向け制御は `#ifdef TRACKER_T1000_E`） |
 | `src/modules/AdminModule.cpp` | L1S 設定保存の即時反映（再起動なし）と config ack |
 | `src/mesh/MeshService.cpp` | メインループからの L1S tick 駆動 |
-| `src/modules/L1sCommandModule.cpp` / `.h` | `l1s-cmd` チャネルでのテキストコマンド設定（T1000-E のみ） |
-| `src/mesh/Router.cpp` | ローカル投稿のコマンドを LoRa へ漏らさない消費処理（T1000-E のみ） |
-| `docs/T1000-E-Mesh-L1S-l1s-develop-20261211.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
+| `src/modules/L1sCommandModule.cpp` / `.h` | `l1s-cmd` チャネルでのテキストコマンド設定（T1000-E / C6L） |
+| `src/mesh/Router.cpp` | ローカル投稿のコマンドを LoRa へ漏らさない消費処理（T1000-E / C6L） |
+| `docs/T1000-E-Mesh-L1S-l1s-develop-20261212.uf2` | ビルド済みファームウェア（tracker-t1000-e） |
 
 ## ビルド方法
 
@@ -230,26 +231,15 @@ pio run -e m5stack-unitc6l
 置き、`device-update.bat -f <bin> -p COMx` で書き込みます
 （要 `py -m pip install esptool`。アンテナを付けてから給電してください）。
 
-**初回書き込み時の注意**：公式ファームウェアやブリッジファームウェアから
-移行する場合は、更新用 bin だけでは起動直後に
-`assert failed: block_locate_free heap_tlsf.c` で再起動ループになることが
-あります（実機確認済み。アプリ本体ではなく、グローバルコンストラクタ実行時の
-ヒープ破壊として現れます）。このビルドと対になるブートローダーと
-パーティションテーブルも一緒に書き込んでください。設定領域（spiffs）は
-消えないので、チャネルや設定は保持されます。
-
-```bat
-py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware-m5stack-unitc6l-*.bin
-```
-
-`bootloader.bin` と `partitions.bin` はビルド生成物
-（`.pio/build/m5stack-unitc6l/`）にあります。一度この組み合わせで起動すれば、
-以降の更新は `device-update.bat` だけで構いません。
-
-> 訂正（2026-12-12）：実機ではブートローダー＋パーティションテーブルを
-> 一緒に書いても同じヒープassertで再起動ループが続いたため、
-> ブートローダー不一致が原因という見立ては外れました。現在、
-> L1S無効版／QzssDcrのみ版との切り分け中です。
+**起動クラッシュについて（2026-12-12 修正済み）**：以前のビルドでは、
+更新用 bin を書くと起動直後に
+`assert failed: block_locate_free heap_tlsf.c` で再起動ループになる
+ことがありました（実機確認済み）。原因はブートローダー不一致ではなく、
+QzssDcr 内の `static thread_local` バッファ（`.tbss` 15KB）が
+ESP32-C6 のグローバルコンストラクタ実行時のヒープを壊していたことで、
+修正済みです。現在のビルドは更新用 bin を `device-update.bat` で
+書くだけで起動します（実機確認済み）。詳細は
+[docs/L1S-SPEC.md](docs/L1S-SPEC.md) 3.5節を参照してください。
 
 ### M5Stack Unit C6L + U190 (AT6668) support (l1s-c6l branch)
 
@@ -287,27 +277,14 @@ the channel and post `!l1s on` first). Build with
 `.factory.bin`) with `bin/device-update.bat -f <bin> -p COMx` on
 Windows to keep settings.
 
-**First-flash note**: coming from the stock firmware or a bridge
-firmware, flashing only the update `.bin` can boot-loop with
-`assert failed: block_locate_free heap_tlsf.c` right after reset
-(verified on hardware; it surfaces as heap corruption during global
-constructors, before the app itself runs). Write the matching
-bootloader and partition table from the same build as well; the
-settings area (spiffs) is untouched, so channels and settings are
-kept:
-
-```bat
-py -m esptool --chip esp32c6 --port COMx --baud 115200 write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware-m5stack-unitc6l-*.bin
-```
-
-`bootloader.bin` and `partitions.bin` are in the build output
-(`.pio/build/m5stack-unitc6l/`). Once it boots with this combination,
-later updates only need `device-update.bat`.
-
-> Correction (2026-12-12): on hardware the same heap assert and
-> reboot loop continued even with the matching bootloader and
-> partition table, so the bootloader-mismatch theory was wrong.
-> Bisection against plain / QzssDcr-only builds is in progress.
+**Boot crash (fixed 2026-12-12)**: earlier builds could boot-loop
+with `assert failed: block_locate_free heap_tlsf.c` right after
+reset (verified on hardware). The cause was not a bootloader
+mismatch but a `static thread_local` buffer in QzssDcr
+(`.tbss` 15 KB) corrupting the heap during global constructors on
+ESP32-C6; it is fixed, and current builds boot after flashing the
+update `.bin` with `device-update.bat` alone (verified on
+hardware). See section 3.5 of [docs/L1S-SPEC.md](docs/L1S-SPEC.md).
 
 ## 注意
 
