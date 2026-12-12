@@ -1,3 +1,49 @@
+# QZSS みちびき L1S 対応 Fork（l1s-develop）
+
+SenseCAP T1000-E（AG3335M）と M5Stack Unit C6L + U190（AT6668）などで、みちびき L1S の災危通報（MT43）・DCX（MT44）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
+
+## ベースとクレジット / Base and credits
+
+このブランチは、t-miura 氏の [test/jp-tester-261212-QZSS-DCR-EBTKS](https://github.com/t-miura/firmware/tree/test/jp-tester-261212-QZSS-DCR-EBTKS) をベースに、こちら側の差分を追加コミットとして載せたものです。
+
+QzssDcr の核は sake846 san のコードがベースで、sake846 san が first author、t-miura 氏は assistance として微修正を加えた形です。huge tnx sake846 san! コード表は azarashi 由来で、MIT ライセンス表記は `src/gps/QzssDcrCodeTables.LICENSE` を参照してください。
+
+## リモート側との差分 / Differences from the remote base
+
+- L1S 受信の既定は全機種 OFF です。画面機種は画面トグル、T1000-E / C6L は `l1s-cmd` コマンドで有効化します（保存済み設定は保持されます）。
+- リモートコマンド許可（`!l1s remote on|off`）は既定 OFF で、ON/OFF の変更はローカル投稿のみです。リモートのブロードキャストには `@xxxx` 対象指定が必須で、MQTT 由来は拒否します。
+- 画面機種で投稿先チャネルが無い場合は、チャネル0へ手元表示のみ行います（LoRa へは投稿しません）。T1000-E / C6L で `ch 0` の場合は LoRa 投稿なし、手元表示は `l1s-cmd` チャネルのみです。
+- この README と [docs/L1S-SPEC.md](docs/L1S-SPEC.md)、ビルド済み uf2、OFUSE リンクはこの Fork 側の追加です。
+
+## 設定（設定アプリ不要）
+
+専用の設定アプリは不要です。公式アプリでセカンダリチャネル `l1s-cmd` を作成し（PSK は自分で決めたランダムなもの。自動作成されません）、そのチャネルへテキストコマンドを投稿して設定します。通常チャネルでの会話には反応しません。
+
+| コマンド | 意味 |
+|---|---|
+| `!help` / `!l1s help` | 機能説明（既定は日本語） |
+| `!l1s ?` | 現在の設定 |
+| `!l1s on` / `!l1s off` | L1S 受信の有効／無効 |
+| `!l1s min <0-120>` / `!l1s per <秒>` / `!l1s usb on\|off` | T1000-E の受信時間・GPS 更新間隔・USB 給電中常時受信 |
+| `!l1s ch <0-7>` | 投稿先チャネル（0 で投稿なし） |
+| `!l1s dbg on\|off` / `!l1s reset` | Debug（重複排除の無効化）／重複排除キャッシュのリセット |
+| `!l1s act [1\|3\|5\|10]` | T1000-E の能動的受信（分） |
+| `!l1s remote on\|off` | LoRa 経由コマンドの許可（既定 OFF、変更はローカルのみ） |
+| `!l1s lang ja\|en` | 応答言語（既定 `ja`、保存されます） |
+| `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
+
+C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
+
+ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+
+## 支援 / Support
+
+気に入ったら、開発費用の足しにお布施いただけるとうれしいです：[OFUSEで応援する](https://ofuse.me/91cfb3e9)
+
+If you find this useful, a small donation toward development costs via [OFUSE](https://ofuse.me/91cfb3e9) would be appreciated.
+
+---
+
 <div align="center" markdown="1">
 
 <img src=".github/meshtastic_logo.png" alt="Meshtastic Logo" width="80"/>
