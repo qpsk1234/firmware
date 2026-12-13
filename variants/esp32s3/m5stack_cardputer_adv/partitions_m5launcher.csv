@@ -1,0 +1,26 @@
+# Cardputer Adv partition layout that also works when installed by M5Launcher.
+#
+# Differences from default_8MB.csv:
+# - The LittleFS data partition is labelled "meshdata", not "spiffs".
+#   M5Launcher treats a partition labelled "spiffs" specially: it may skip
+#   copying its payload (Ask/Avoid SPIFFS setting) and sizes it to the
+#   remaining flash instead of the declared size. A differently labelled
+#   data partition is recreated at exactly the declared size and its
+#   payload is copied as-is. Meshtastic mounts "meshdata" when present
+#   and falls back to "spiffs" on other layouts (see src/FSCommon.cpp).
+# - meshdata sits right after app0 so a merged image carrying the LittleFS
+#   payload stays compact (ends at 0x4C0000 instead of 0x7F0000).
+# - app1 (Meshtastic OTA loader slot) is kept after meshdata, so a
+#   stand-alone factory flash of the merged image keeps OTA capability.
+#   Under M5Launcher the table is replaced by the Launcher's own and
+#   Meshtastic self-OTA is unavailable; update via the Launcher instead.
+#
+# The subtype stays "spiffs" (0x82) for build-tooling compatibility;
+# the content is LittleFS, as in default_8MB.csv.
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x5000,
+otadata,    data, ota,     0xe000,   0x2000,
+app0,       app,  ota_0,   0x10000,  0x330000,
+meshdata,   data, spiffs,  0x340000, 0x180000,
+app1,       app,  ota_1,   0x4c0000, 0x330000,
+coredump,   data, coredump,0x7f0000, 0x10000,

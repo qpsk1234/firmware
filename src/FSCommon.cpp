@@ -16,6 +16,28 @@
 #include <filesystem>
 #endif
 
+#if defined(ARCH_ESP32)
+#include <esp_partition.h>
+
+// Mount the LittleFS data partition, formatting on failure.
+//
+// Layouts built for M5Launcher label the partition "meshdata": the Launcher
+// treats a partition labelled "spiffs" specially (payload copy is optional
+// and it is sized to the remaining flash), while a differently labelled
+// data partition is recreated at exactly its declared size with its payload
+// copied as-is. Prefer "meshdata" when the running partition table has one
+// (M5Launcher install or the Cardputer Adv layout) and fall back to the
+// Arduino default "spiffs" label on every other layout, so existing
+// installs keep their filesystem.
+bool fsBeginEsp32()
+{
+    if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "meshdata") != nullptr) {
+        return FSCom.begin(true, "/littlefs", 10, "meshdata");
+    }
+    return FSCom.begin(true);
+}
+#endif
+
 #if defined(ARCH_NRF52) || defined(ARCH_STM32)
 // Adafruit_LittleFS (nRF52) and STM32_LittleFS both wrap littlefs v1, which predates lfs_fs_size().
 // Count the blocks currently in use with lfs_traverse() instead.

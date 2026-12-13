@@ -35,7 +35,8 @@ using namespace STM32_LittleFS_Namespace;
 // ESP32 version
 #include "LittleFS.h"
 #define FSCom LittleFS
-#define FSBegin() FSCom.begin(true) // format on failure
+bool fsBeginEsp32();
+#define FSBegin() fsBeginEsp32() // format on failure; "meshdata" partition if present, else "spiffs"
 #define FILE_O_WRITE "w"
 #define FILE_O_READ "r"
 #endif
