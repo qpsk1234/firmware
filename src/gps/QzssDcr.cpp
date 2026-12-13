@@ -364,6 +364,8 @@ bool isMichibikiNode(const meshtastic_NodeInfoLite *node)
     return std::strcmp(node->long_name, "Michibiki") == 0 && std::strcmp(node->short_name, "QZSS") == 0;
 }
 
+void sendMichibikiIdentityToPhone();
+
 bool registerMichibikiNode(uint8_t svId)
 {
     if (!nodeDB || svId == 0 || svId > MAX_MICHIBIKI_SV_ID)
@@ -386,7 +388,14 @@ bool registerMichibikiNode(uint8_t svId)
     qzss.has_is_unmessagable = true;
     qzss.is_unmessagable = false;
     nodeDB->updateLocalUser(nodeNum, qzss, channelIndex);
-    return isMichibikiNode(nodeDB->getMeshNode(nodeNum));
+    if (!isMichibikiNode(nodeDB->getMeshNode(nodeNum)))
+        return false;
+    // Announce the virtual node to connected clients once, when it is first
+    // registered (or its attributes change). Periodic NODEINFO emission is
+    // intentionally avoided: the name is resolved from the NodeDB sync on
+    // connect, and repeated packets only pollute packet monitors.
+    sendMichibikiIdentityToPhone();
+    return true;
 }
 
 void sendMichibikiIdentityToPhone()
@@ -434,7 +443,6 @@ void recordMichibikiReception()
     if (!packet.has_rx_time)
         packet.rx_time = Time::getUptimeSecs();
     nodeDB->updateFrom(packet);
-    sendMichibikiIdentityToPhone();
 }
 
 RecentMtFrame &rememberReport(uint64_t fingerprint)
