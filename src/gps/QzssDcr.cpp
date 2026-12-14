@@ -1734,6 +1734,20 @@ class DcrChat
 
     bool appendLine(std::string_view text) { return appendText(text, true, '\n'); }
 
+    // Adds an empty line. The following appendLine() supplies its own separator,
+    // so this only appends one extra newline to the current part.
+    bool appendBlankLine()
+    {
+        const size_t index = messages.count - 1;
+        if (messages.length[index] + 1 >= DCR_CHAT_CAPACITY)
+            return false;
+        char *tail = messages.text[index] + messages.length[index];
+        *tail++ = '\n';
+        *tail = '\0';
+        messages.length[index] += 1;
+        return true;
+    }
+
     bool appendText(std::string_view text, bool keepTogether = false, char separator = ' ')
     {
         constexpr std::string_view FULLWIDTH_SPACE = "　";
@@ -1812,6 +1826,12 @@ class DcrChat
 
     bool finish()
     {
+        // Drop a trailing blank line when no body followed it.
+        for (uint8_t i = 0; i < messages.count; ++i) {
+            while (messages.length[i] > 0 && messages.text[i][messages.length[i] - 1] == '\n') {
+                messages.text[i][--messages.length[i]] = '\0';
+            }
+        }
         if (messages.count < 2)
             return true;
 
@@ -2380,26 +2400,35 @@ bool appendDcrRegionalWarnings(DcrChat &chat, const uint8_t *frame, const DcrReg
         char heading[128];
         const char *warning = dcrName(layout.warningTable, code, nullptr);
         if (warning)
-            std::snprintf(heading, sizeof(heading), "■%s%s:", warning, state);
+            std::snprintf(heading, sizeof(heading), "%s%s:", warning, state);
         else
-            std::snprintf(heading, sizeof(heading), "■警報種別不明(コード%u)%s:", code, state);
-        if (!chat.appendLine(heading))
-            return false;
+            std::snprintf(heading, sizeof(heading), "警報種別不明(コード%u)%s:", code, state);
+        bool firstRegion = true;
         for (unsigned j = 0; j < layout.count; ++j) {
             if (layout.warning(frame, j) != code)
                 continue;
             const uint64_t region = layout.region(frame, j);
             if (!region)
                 continue;
-            char line[96];
+            char line[160];
             const char *name = dcrName(layout.regionTable, region, nullptr);
-            if (name)
-                std::snprintf(line, sizeof(line), "%s", name);
-            else
-                std::snprintf(line, sizeof(line), "地域名不明(コード%llu)", (unsigned long long)region);
+            if (firstRegion) {
+                // Keep the warning heading with its first region when splitting.
+                if (name)
+                    std::snprintf(line, sizeof(line), "%s\n　%s", heading, name);
+                else
+                    std::snprintf(line, sizeof(line), "%s\n　地域名不明(コード%llu)", heading, (unsigned long long)region);
+                firstRegion = false;
+            } else if (name) {
+                std::snprintf(line, sizeof(line), "　%s", name);
+            } else {
+                std::snprintf(line, sizeof(line), "　地域名不明(コード%llu)", (unsigned long long)region);
+            }
             if (!chat.appendLine(line))
                 return false;
         }
+        if (firstRegion && !chat.appendLine(heading))
+            return false;
     }
     return true;
 }
@@ -2515,6 +2544,8 @@ bool formatDcrMessage(const uint8_t *frame, DecodedQzssMessages &messages)
         return false;
     DcrChat chat(messages, header);
     if (!chat.appendLine(issuedText))
+        return false;
+    if (!chat.appendBlankLine())
         return false;
     if (std::strcmp(name, category) != 0 && !chat.appendLine(name))
         return false;
