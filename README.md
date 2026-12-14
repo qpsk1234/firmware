@@ -36,6 +36,12 @@ C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act`
 
 ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 
+## Cardputer Adv の暫定メモリ削減設定 / Temporary memory settings for Cardputer Adv
+
+2026-12-14、Cardputer Adv（PSRAM なし）で Heap 空き約3.5KBとなり、BLE の設定取得が `BLE_INIT: Malloc failed` で止まる問題を確認しました。対策として暫定的に、Cardputer Adv variant 限定でノード上限120、`MAX_RX_TOPHONE` 8、各種キャッシュ削減、Paxcounter / WebServer / Audio 除外を入れています。上流や他機種の既定とは異なる暫定対応で、実機確認中です。
+
+On 2026-12-14 the Cardputer Adv (no PSRAM) was down to about 3.5 KB of free heap and BLE config download failed with `BLE_INIT: Malloc failed`. As a temporary measure, the Cardputer Adv variant only now uses a 120-node cap, `MAX_RX_TOPHONE` 8, smaller caches, and excludes Paxcounter / WebServer / Audio. This differs from upstream and other devices and is still being verified on hardware.
+
 ## 支援 / Support
 
 気に入ったら、開発費用の足しにお布施いただけるとうれしいです：[OFUSEで応援する](https://ofuse.me/91cfb3e9)
