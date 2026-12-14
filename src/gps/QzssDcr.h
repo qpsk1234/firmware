@@ -27,6 +27,18 @@ void ensureChannelIfEnabled();
 void begin();
 bool isEnabled();
 bool isForwardingEnabled();
+// Posting hop_limit / ok_to_mqtt for DCR/DCX LoRa posts. Defaults are
+// hop=0 and mqtt off (DontMqttMeBro); persisted in /prefs/l1s_cmd.dat v2
+// and changeable via l1s-cmd on command devices. Screen devices keep the
+// defaults unless the file already carries other values.
+uint8_t postingHopLimit();
+bool postingMqttOk();
+bool setPostingHopLimit(uint8_t hop);
+bool setPostingMqttOk(bool ok);
+// One-time migration flag: the posting channel has been auto-set to the
+// auto-created QZSS-DCR channel once; afterwards the user's ch setting wins.
+bool channelDefaultMigrated();
+bool markChannelDefaultMigrated();
 bool setForwardingEnabled(bool enabled);
 #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)
 void setT1000ePosting(int channel, bool forwarding, bool dedupBypass);

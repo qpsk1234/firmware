@@ -1396,8 +1396,12 @@ meshtastic_Routing_Error perhapsEncode(meshtastic_MeshPacket *p)
     // If the packet is not yet encrypted, do so now
     if (p->which_payload_variant == meshtastic_MeshPacket_decoded_tag) {
         if (isFromUs(p)) {
-            p->decoded.has_bitfield = true;
-            p->decoded.bitfield |= (config.lora.config_ok_to_mqtt << BITFIELD_OK_TO_MQTT_SHIFT);
+            // A preset bitfield (e.g. QzssDcr DontMqttMeBro posts) keeps
+            // its ok_to_mqtt value; only fill it from config when unset.
+            if (!p->decoded.has_bitfield) {
+                p->decoded.has_bitfield = true;
+                p->decoded.bitfield |= (config.lora.config_ok_to_mqtt << BITFIELD_OK_TO_MQTT_SHIFT);
+            }
             p->decoded.bitfield |= (p->decoded.want_response << BITFIELD_WANT_RESPONSE_SHIFT);
             // We own signing for packets we originate; discard any signature a client preset.
             // Outside the XEdDSA guard: the field exists in the protobuf on every build, and a
