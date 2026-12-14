@@ -23,7 +23,9 @@ struct SatelliteReceptionStatus {
     bool hasL1S;
 };
 
-void ensureChannelIfEnabled();
+// Creates the QZSS-DCR secondary channel if missing (all devices, at
+// boot) and, once only, makes it the default posting channel.
+void ensureChannel();
 void begin();
 bool isEnabled();
 bool isForwardingEnabled();

@@ -466,6 +466,8 @@ ProcessMessage L1sCommandModule::handleReceived(const meshtastic_MeshPacket &mp)
         }
         w = (w & ~(7u << 9)) | (v << 9);
         changed = true;
+        // An explicit ch choice wins over the one-time QZSS-DCR default.
+        QzssDcr::markChannelDefaultMigrated();
     } else if (!strcasecmp(cmd, "act")) {
         unsigned v = 1;
         if (arg && !parseUInt(arg, 10, v)) {

@@ -12,6 +12,8 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 
 - L1S 受信の既定は全機種 OFF です。画面機種は画面トグル、T1000-E / C6L は `l1s-cmd` コマンドで有効化します（保存済み設定は保持されます）。
 - リモートコマンド許可（`!l1s remote on|off`）は既定 OFF で、ON/OFF の変更はローカル投稿のみです。リモートのブロードキャストには `@xxxx` 対象指定が必須で、MQTT 由来は拒否します。
+- 起動時にセカンダリチャネル `QZSS-DCR` を自動作成し（既存の同名チャネルは再利用、空きスロットが無ければ作成しません）、初回のみ投稿先をそこへ自動設定します。以後はユーザーの `ch` 指定を尊重し、`ch 0` で投稿なしにもできます。`QZSS-DCR` の PSK はプライマリチャネルの鍵を借用し、MQTT uplink/downlink は既定 OFF です。`l1s-cmd` は自動作成されません。
+- 投稿の hop limit は既定 0（中継なし）、ok_to_mqtt は既定 OFF（DontMqttMeBro）で、`!l1s hop <0-7>` / `!l1s mqtt on|off` で変更できます。
 - 画面機種で投稿先チャネルが無い場合は、チャネル0へ手元表示のみ行います（LoRa へは投稿しません）。T1000-E / C6L で `ch 0` の場合は LoRa 投稿なし、手元表示は `l1s-cmd` チャネルのみです。
 - この README と [docs/L1S-SPEC.md](docs/L1S-SPEC.md)、ビルド済み uf2、OFUSE リンクはこの Fork 側の追加です。
 
@@ -25,14 +27,16 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 | `!l1s ?` | 現在の設定 |
 | `!l1s on` / `!l1s off` | L1S 受信の有効／無効 |
 | `!l1s min <0-120>` / `!l1s per <秒>` / `!l1s usb on\|off` | T1000-E の受信時間・GPS 更新間隔・USB 給電中常時受信 |
-| `!l1s ch <0-7>` | 投稿先チャネル（0 で投稿なし） |
+| `!l1s ch <0-7>` | 投稿先チャネル（既定は自動作成の `QZSS-DCR`、0 で投稿なし） |
+| `!l1s hop <0-7>` | 投稿の hop limit（既定 0、中継なし） |
+| `!l1s mqtt on\|off` | 他ノードの MQTT uplink 許可（既定 OFF） |
 | `!l1s dbg on\|off` / `!l1s reset` | Debug（重複排除の無効化）／重複排除キャッシュのリセット |
 | `!l1s act [1\|3\|5\|10]` | T1000-E の能動的受信（分） |
 | `!l1s remote on\|off` | LoRa 経由コマンドの許可（既定 OFF、変更はローカルのみ） |
 | `!l1s lang ja\|en` | 応答言語（既定 `ja`、保存されます） |
 | `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
 
-C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
+C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。投稿先の既定は自動作成される `QZSS-DCR` チャネルです（初回のみ自動設定。以後は `ch` 指定が優先され、`ch 0` で投稿を止められます）。災危通報の表示は、見出し・発表時刻・空行・警報種別見出し・字下げした地域名（1件1行）の形式です。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
 ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 
