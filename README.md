@@ -36,6 +36,23 @@ C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act`
 
 ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 
+## 日本のプリセット方針 / Japan preset
+
+公式プリセット化はまだ追いついていませんが、日本のユーザー間で下記設定に統一しようという動きがあります。状況を見つつではありますが、この Fork では下記「新プリセット設定（261217版）」を推奨します（公式の推奨設定ではありません）。
+
+※順番に既存の値を上書きする形で設定し、それぞれの画面の設定が終わったら保存／適用してください
+
+1. Channels／チャンネル（Ch.0／0番チャンネル）: Name／名前 -> **LiteFast**
+2. LoRa: Use Preset／プリセットを使用 -> **Off／オフ**
+3. LoRa: Bandwidth／帯域 -> **125**
+4. LoRa: Spreading Factor／拡散率 -> **9**
+5. LoRa: Coding Rate／符号化レート -> **5**
+6. LoRa: Frequency Slot／周波数スロット -> **13**
+7. LoRa: Override Frequency／周波数の上書 -> **923.0**
+8. ノード・アプリ双方を再起動（スマホアプリはタスクキル推奨）
+
+An official preset has not caught up yet, but Japanese users are moving to standardize on the settings above. This fork recommends them for now, while watching how the situation develops; they are not an official recommendation.
+
 ## Cardputer Adv の暫定メモリ削減設定 / Temporary memory settings for Cardputer Adv
 
 2026-12-14、Cardputer Adv（PSRAM なし）で Heap 空き約3.5KBとなり、BLE の設定取得が `BLE_INIT: Malloc failed` で止まる問題を確認しました。対策として暫定的に、Cardputer Adv variant 限定でノード上限120、`MAX_RX_TOPHONE` 8、各種キャッシュ削減、Paxcounter / WebServer / Audio 除外を入れています。上流や他機種の既定とは異なる暫定対応で、実機確認中です。
