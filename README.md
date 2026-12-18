@@ -4,7 +4,7 @@ SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・
 
 ## ベースとクレジット / Base and credits
 
-このブランチは、t-miura 氏の [test/jp-tester-261212-QZSS-DCR-EBTKS](https://github.com/t-miura/firmware/tree/test/jp-tester-261212-QZSS-DCR-EBTKS) をベースに、こちら側の差分を追加コミットとして載せたものです。
+このブランチは、t-miura 氏の [test/jp-tester-261212-QZSS-DCR-EBTKS](https://github.com/t-miura/firmware/tree/test/jp-tester-261212-QZSS-DCR-EBTKS) をベースに、こちら側の差分を追加コミットとして載せたものです。その後の t-miura 氏の更新（router/UDP 修正、QZSS 転送の堅牢化、JP プリセットのテスト更新、AT6668 probe の自己修復）と日本語表示形式の更新も取り込み済みです。
 
 QzssDcr の核は sake846 san のコードがベースで、sake846 san が first author、t-miura 氏は assistance として微修正を加えた形です。huge tnx sake846 san! コード表は azarashi 由来で、MIT ライセンス表記は `src/gps/QzssDcrCodeTables.LICENSE` を参照してください。
 
@@ -34,7 +34,19 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 
 C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。AT6668 では現状 MT43 のみで、MT44（DCX）は受信できていません。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
-ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+ビルド済み T1000-E uf2（2026-12-14 時点のビルドで、上記の t-miura 氏更新は未収録）: [docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+
+## 災危通報の表示形式
+
+地域警報系（気象・洪水・海上）は、見出し・発表時刻・空行・太字の警報名・地域名（1件1行）の形式で、複数警報がある場合は警報グループ間に空行が入ります。分割送信時の番号は見出し直後に入ります（例: `DCR (1/2) 海上警報`）。
+
+```
+DCR 海上警報
+12/18 23:35 発表
+
+**海上風警報**
+瀬戸内海
+```
 
 ## 日本のプリセット方針 / Japan preset
 
