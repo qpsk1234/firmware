@@ -1,6 +1,6 @@
 # QZSS みちびき L1S 対応 Fork（l1s-develop）
 
-SenseCAP T1000-E（AG3335M）と M5Stack Unit C6L + U190（AT6668）などで、みちびき L1S の災危通報（MT43）・DCX（MT44）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
+SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・DCX（MT44）を、M5Stack Unit C6L + U190（AT6668）では現状 MT43 のみ（MT44 は受信できていません）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
 
 ## ベースとクレジット / Base and credits
 
@@ -36,7 +36,7 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 | `!l1s lang ja\|en` | 応答言語（既定 `ja`、保存されます） |
 | `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
 
-C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。投稿先の既定は自動作成される `QZSS-DCR` チャネルです（初回のみ自動設定。以後は `ch` 指定が優先され、`ch 0` で投稿を止められます）。災危通報の表示は、見出し・発表時刻・空行・警報種別見出し・字下げした地域名（1件1行）の形式です。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
+C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。AT6668 では現状 MT43 のみで、MT44（DCX）は受信できていません。投稿先の既定は自動作成される `QZSS-DCR` チャネルです（初回のみ自動設定。以後は `ch` 指定が優先され、`ch 0` で投稿を止められます）。災危通報の表示は、見出し・発表時刻・空行・警報種別見出し・字下げした地域名（1件1行）の形式です。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
 ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 

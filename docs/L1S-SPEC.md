@@ -6,8 +6,9 @@
 - MediaTek **AG3335M**（SenseCAP T1000-E 内蔵 GNSS、fw V2.6.0 で実測）
 - **AT6668**（M5 Unit GPS SMA U190、URANUS6 V6.3.8.0 で実測）
 
-この文書は、上記2モジュールで QZSS みちびき L1S（災危通報 MT43 /
-DCX MT44）を受信する機能を、**プラットフォームを問わず実装できる**
+この文書は、AG3335M で QZSS みちびき L1S（災危通報 MT43 /
+DCX MT44）を、AT6668 で現状 MT43 のみ（MT44 は受信できて
+いません）を受信する機能を、**プラットフォームを問わず実装できる**
 ようにするための自己完結した仕様です。この文書だけを実装者（人でも
 AI でも）に渡せば、UART の初期化コマンド、出力のパース、250ビット
 フレームの復元、既存デコーダへの接続まで実装できることを目指します。
@@ -461,8 +462,9 @@ $QZQSM,<衛星ID>,<63桁hex>*<チェックサム2桁hex>\r\n
   プリアンブル・MT・CRC-24Q の一致を確認済みです。
   AG3335M のような212ビットからの復元は不要です。
 - MT はフレームの bit 8..13（2バイト目 >> 2 でも同じ）で読めます。
-  実サンプルは全て MT43 でした。**MT44 が `$QZQSM` で出るかは
-  未確認**です。出れば形式は同じはずで、追加設定は不要です
+  実サンプルは全て MT43 で、2026-12-18 時点でも MT44 は
+  受信できておらず、現状は MT43 のみです。**MT44 が `$QZQSM`
+  で出るかは未確認**です。出れば形式は同じはずで、追加設定は不要です
   （MT 専用の有効化コマンドは存在しません）。
 - NMEA チェックサム（`$` と `*` の間の XOR）を必ず検証して
   ください。
@@ -532,7 +534,8 @@ AT6668 側の最大の落とし穴は、ホストの標準 GPS 初期化が L1S 
 
 ### 3.5 未確認項目（AT6668）
 
-- MT44 が `$QZQSM` で出るか（出れば追加設定なしで処理可能）
+- MT44 が `$QZQSM` で出るか（現状は MT43 のみで MT44 は
+  受信できていない。出れば追加設定なしで処理可能）
 - `$PCAS04,FF` / CFG-MSG 設定が電源断で消えるか
   （毎起動送信で回避済み）
 - 長時間運用での受信・位置表示の継続性
@@ -550,7 +553,7 @@ AT6668 側の最大の落とし穴は、ホストの標準 GPS 初期化が L1S 
 | 衛星表示 | PRN（実測185、0は未捕捉） | 衛星ID 56/61 |
 | 落とし穴 | ホスト省電力で受信中に寝る。設定が揮発 | 標準初期化で追尾喪失。再捕捉が数分 |
 | 再送条件 | 受信開始ごと／3分フレームなし | `$QZQSM` 60秒途絶 |
-| MT44 | ヌルのみ観測 | 未確認 |
+| MT44 | ヌルのみ観測 | 受信できていない（現状 MT43 のみ） |
 
 どちらも最終的には250ビットフレームが得られ、同じデコーダで
 日本語展開できます。違いは「どう有効化し、どう取り出し、
@@ -745,7 +748,8 @@ AT6668 `$QZQSM` で受信した MT43 の63桁hexです（2026-12-11夜）。
 ## English summary
 
 This is a self-contained specification for receiving QZSS Michibiki
-L1S (MT43 disaster reports / MT44 DCX) with two GPS modules, on any
+L1S (MT43 disaster reports / MT44 DCX on the AG3335M; MT43 only so
+far on the AT6668, with MT44 not received) with two GPS modules, on any
 platform. L1S frames are 250 bit: preamble (`0x53`/`0x9A`/`0xC6`) +
 MT (6 bit) + 212-bit data field + CRC-24Q (poly `0x1864CFB`, init 0,
 over the first 226 bits), broadcast every 4 s with null messages when
@@ -784,8 +788,8 @@ idle and rotation delivery of report bodies (dedup required).
   (`$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,0*02`) + CFG-MSG +
   `$PCAS06,0`, keep reading the UART between position updates, and
   let position/time and L1S coexist on one UART (verified 120 s).
-  MT44 over `$QZQSM` is still unverified; if it appears, no extra
-  setup is needed.
+  MT44 over `$QZQSM` has not been received so far (MT43 only at
+  present); if it appears, no extra setup is needed.
 
 Decoding: pass the 63-hex-digit form to azarashi (Python), or
 synthesise a u-blox RXM-SFRBX packet (gnssId 5, sigId 1, 8 words,
