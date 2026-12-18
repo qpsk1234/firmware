@@ -3900,6 +3900,12 @@ bool isEnabled()
     return enabled.load();
 }
 
+bool isReceptionEnabled()
+{
+    loadSettings();
+    return receptionEnabled();
+}
+
 bool isUbloxM10Detected()
 {
     return m10Detected.load();

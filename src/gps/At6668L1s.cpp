@@ -103,8 +103,10 @@ void persistSettingsWord(unsigned w)
 {
     config.position.gps_attempt_time = w;
     At6668L1s::applySettings();
-    if (gps && config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
+    if (gps && config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED) {
         gps->wakeThread();
+        gps->requestQzssConfigUpdate(); // MAX-M10S: re-apply QZSS SFRBX config
+    }
     if (nodeDB)
         nodeDB->saveToDisk(SEGMENT_CONFIG);
 }

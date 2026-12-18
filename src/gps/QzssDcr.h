@@ -26,6 +26,8 @@ struct SatelliteReceptionStatus {
 void ensureChannelIfEnabled();
 void begin();
 bool isEnabled();
+// Screen toggle OR l1s-cmd reception (command devices such as C6L with AT6668 / MAX-M10S).
+bool isReceptionEnabled();
 bool isForwardingEnabled();
 bool setForwardingEnabled(bool enabled);
 #if defined(TRACKER_T1000_E) || defined(L1S_AT6668)

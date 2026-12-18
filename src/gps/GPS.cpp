@@ -1152,7 +1152,7 @@ bool GPS::continueM10Setup()
     // Skip enabling PSMOO power-save during M10 setup when QZSS L1S reception is active;
     // entering PSMOO before step 12 can cause warm-locked receivers (e.g. T-Deck without GPS_RST)
     // to miss the subsequent QZSS CFG-VALSET packet.
-    if (m10SetupPhase == M10SetupPhase::Settling && QzssDcr::isEnabled() &&
+    if (m10SetupPhase == M10SetupPhase::Settling && QzssDcr::isReceptionEnabled() &&
         (step.data == _message_VALSET_PM_RAM || step.data == _message_VALSET_PM_BBR)) {
         if (++m10CommandIndex == array_count(commands)) {
             m10SetupPhase = M10SetupPhase::Idle;
@@ -1173,7 +1173,7 @@ bool GPS::continueM10Setup()
         const uint8_t *data = step.data;
 #if defined(HAS_QZSS_DCR)
         if (settingQzss) {
-            m10QzssReceptionEnabled = QzssDcr::isEnabled();
+            m10QzssReceptionEnabled = QzssDcr::isReceptionEnabled();
             if (!m10QzssReceptionEnabled)
                 data = _message_VALSET_QZSS_DCR_DISABLE;
         }
@@ -1213,7 +1213,7 @@ bool GPS::continueM10Setup()
 #if defined(HAS_QZSS_DCR)
     else if (settingQzss) {
         LOG_INFO("QZSS L1S/SFRBX/NAV-SAT config ACK: %s", m10QzssReceptionEnabled ? "enabled" : "disabled");
-        if (QzssDcr::isEnabled() == m10QzssReceptionEnabled) {
+        if (QzssDcr::isReceptionEnabled() == m10QzssReceptionEnabled) {
             qzssDcrConfigRetries.store(0);
             qzssDcrConfigPending.store(false);
         } else {
@@ -1393,6 +1393,15 @@ bool GPS::setup()
             supportsL1s = supportsL1s || gnssModel == GNSS_MODEL_AG3335;
 #endif
             l1sReceptionSupported.store(supportsL1s);
+#ifdef L1S_AT6668
+            // Command devices (C6L etc.) drive reception/posting from the l1s-cmd
+            // settings word for both AT6668 and MAX-M10S; apply it at detection so a
+            // persisted "!l1s on" takes effect from boot, and keep the screen-toggle
+            // flag in sync so a stale menu state cannot keep reception on.
+            At6668L1s::applySettings();
+            if (supportsL1s)
+                QzssDcr::setEnabled(At6668L1s::receptionOn());
+#endif
 #endif
             (void)saveProbeCache();
 #if defined(HAS_QZSS_DCR)
@@ -1659,6 +1668,37 @@ bool GPS::setup()
                 LOG_INFO("GNSS module config saved");
             }
         } else if (gnssModel == GNSS_MODEL_UBLOX10) {
+#if defined(M5STACK_UNITC6L) && defined(HAS_QZSS_DCR)
+            // MAX-M10S on the Grove UART defaults to 9600 (SPG 5.10) or 38400
+            // (SPG 5.00); SFRBX + NAV-SAT streaming can saturate that, so raise
+            // UART1 to 115200 (RAM+BBR) once detected. Probe already covers
+            // 9600/38400/115200, so a BBR loss just repeats this on next boot.
+            if (detectedBaud < 115200) {
+                clearBuffer();
+                const uint8_t baudLen =
+                    makeUBXPacket(0x06, 0x8A, sizeof(_message_VALSET_UART1_BAUD_115200), _message_VALSET_UART1_BAUD_115200);
+                _serial_gps->write(UBXscratch, baudLen);
+                _serial_gps->flush();
+                const bool acked = getACK(0x06, 0x8A, 500) == GNSS_RESPONSE_OK;
+                delay(50);
+                restartSerial(_serial_gps, 115200);
+                delay(100);
+                clearBuffer();
+                const uint8_t verLen = makeUBXPacket(0x0A, 0x04, 0, nullptr);
+                _serial_gps->write(UBXscratch, verLen);
+                uint8_t verBuf[128] = {};
+                if (getACK(verBuf, sizeof(verBuf), 0x0A, 0x04, 900) >= 40) {
+                    LOG_INFO("MAX-M10S UART raised %d -> 115200 (ack=%d)", (int)detectedBaud, acked ? 1 : 0);
+                    detectedBaud = 115200;
+                    (void)saveProbeCache();
+                } else {
+                    LOG_WARN("MAX-M10S baud raise to 115200 not verified; staying at %d", (int)detectedBaud);
+                    restartSerial(_serial_gps, detectedBaud);
+                    delay(100);
+                    clearBuffer();
+                }
+            }
+#endif
             constexpr uint32_t STARTUP_SETTLE_MS = 1000;
             m10Deadline = Time::getMillis() + STARTUP_SETTLE_MS;
             m10SetupPhase = M10SetupPhase::Settling;
@@ -2001,7 +2041,7 @@ void GPS::down()
     uint32_t updateInterval = Default::getConfiguredOrDefaultMs(config.position.gps_update_interval);
 
 #if defined(HAS_QZSS_DCR)
-    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled() &&
         config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED) {
         setPowerState(GPS_IDLE);
         return;
@@ -2274,7 +2314,7 @@ int32_t GPS::runOnce()
 #endif
 #if defined(HAS_QZSS_DCR)
     if (qzssDcrConfigPending.load() && gnssModel == GNSS_MODEL_UBLOX10 && didSerialInit && _serial_gps) {
-        const bool qzssReceptionEnabled = QzssDcr::isEnabled();
+        const bool qzssReceptionEnabled = QzssDcr::isReceptionEnabled();
         const bool gpsEnabled = config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED;
         if (qzssReceptionEnabled && gpsEnabled && powerState != GPS_ACTIVE && powerState != GPS_IDLE) {
             // Wake a sleeping/disabled M10 and allow ~500 ms for PMREQ backup recovery before CFG-VALSET.
@@ -2301,7 +2341,7 @@ int32_t GPS::runOnce()
             _serial_gps->write(UBXscratch, packetLength);
             if (getACK(0x06, 0x8A, 1000) == GNSS_RESPONSE_OK) {
                 LOG_INFO("QZSS L1S/SFRBX/NAV-SAT config ACK: %s", qzssReceptionEnabled ? "enabled" : "disabled");
-                if (QzssDcr::isEnabled() == qzssReceptionEnabled) {
+                if (QzssDcr::isReceptionEnabled() == qzssReceptionEnabled) {
                     qzssDcrConfigRetries.store(0);
                     qzssDcrConfigPending.store(false);
                 }
@@ -2378,7 +2418,7 @@ int32_t GPS::runOnce()
     }
 
 #if defined(HAS_QZSS_DCR)
-    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled() &&
         config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
         QzssDcr::logDiagnostics(getGPSPowerStateString(powerState));
 #endif
@@ -2485,7 +2525,7 @@ int32_t GPS::runOnce()
     // ===================== end GPS_ACTIVE state ========================
 
 #if defined(HAS_QZSS_DCR)
-    if (!(gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+    if (!(gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled() &&
           config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED))
 #endif
 #ifdef L1S_AT6668
@@ -2497,7 +2537,7 @@ int32_t GPS::runOnce()
     // 9600bps is approx 1 byte per msec, so considering our buffer size we never need to wake more often than 200ms
     // if not awake we can run super infrequently (once every 5 secs?) to see if we need to wake.
 #if defined(HAS_QZSS_DCR)
-    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled() &&
         config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
         return GPS_THREAD_INTERVAL + (int32_t)random(16);
 #endif
@@ -2550,7 +2590,7 @@ int GPS::preparePreflightSleep(void *deepSleep)
     if (keepAt6668L1sActive(gnssModel))
         return 1;
 #endif
-    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled())
+    if (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled())
         return 1;
     return 0;
 }
@@ -3376,7 +3416,7 @@ bool GPS::whileActive()
     std::string debugmsg = "";
 #endif
 #if defined(HAS_QZSS_DCR)
-    const bool keepQzssDcrActive = (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isEnabled() &&
+    const bool keepQzssDcrActive = (gnssModel == GNSS_MODEL_UBLOX10 && QzssDcr::isReceptionEnabled() &&
                                     config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
 #ifdef L1S_AT6668
                                    || keepAt6668L1sActive(gnssModel)
@@ -3565,6 +3605,16 @@ void GPS::setQzssDcrEnabled(bool enabled)
         setIntervalFromNow(0);
         concurrency::mainDelay.interrupt();
     }
+}
+
+void GPS::requestQzssConfigUpdate()
+{
+    qzssDcrConfigRetries.store(0);
+    qzssDcrConfigPending.store(true);
+    if (config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED)
+        this->enabled = true;
+    setIntervalFromNow(0);
+    concurrency::mainDelay.interrupt();
 }
 
 #if defined(T_DECK) || defined(T_LORA_PAGER)
