@@ -1691,9 +1691,21 @@ bool GPS::setup()
 #if defined(M5STACK_UNITC6L) && defined(HAS_QZSS_DCR)
             // MAX-M10S on the Grove UART defaults to 9600 (SPG 5.10) or 38400
             // (SPG 5.00); SFRBX + NAV-SAT streaming can saturate that, so raise
-            // UART1 to 115200 (RAM+BBR) once detected. Probe already covers
-            // 9600/38400/115200, so a BBR loss just repeats this on next boot.
+            // UART1 to 115200 (RAM layer only, as in the Cardputer viewer that
+            // receives L1S from this module) once detected. A power cycle
+            // returns the module to its default baud, which the probe covers.
             if (detectedBaud < 115200) {
+                const int defaultBaud = detectedBaud;
+                // MON-VER payload is 40 bytes plus 30 per extension (160 bytes
+                // on SPG 5.10); the buffer must hold all of it or getACK()
+                // discards the frame and verification always fails.
+                auto pollMonVer = [this]() {
+                    clearBuffer();
+                    const uint8_t verLen = makeUBXPacket(0x0A, 0x04, 0, nullptr);
+                    _serial_gps->write(UBXscratch, verLen);
+                    uint8_t verBuf[256] = {};
+                    return getACK(verBuf, sizeof(verBuf), 0x0A, 0x04, 900) >= 40;
+                };
                 clearBuffer();
                 const uint8_t baudLen =
                     makeUBXPacket(0x06, 0x8A, sizeof(_message_VALSET_UART1_BAUD_115200), _message_VALSET_UART1_BAUD_115200);
@@ -1703,19 +1715,30 @@ bool GPS::setup()
                 delay(50);
                 restartSerial(_serial_gps, 115200);
                 delay(100);
-                clearBuffer();
-                const uint8_t verLen = makeUBXPacket(0x0A, 0x04, 0, nullptr);
-                _serial_gps->write(UBXscratch, verLen);
-                uint8_t verBuf[128] = {};
-                if (getACK(verBuf, sizeof(verBuf), 0x0A, 0x04, 900) >= 40) {
-                    LOG_INFO("MAX-M10S UART raised %d -> 115200 (ack=%d)", (int)detectedBaud, acked ? 1 : 0);
+                if (pollMonVer()) {
+                    LOG_INFO("MAX-M10S UART raised %d -> 115200 (ack=%d)", defaultBaud, acked ? 1 : 0);
                     detectedBaud = 115200;
-                    (void)saveProbeCache();
                 } else {
-                    LOG_WARN("MAX-M10S baud raise to 115200 not verified; staying at %d", (int)detectedBaud);
-                    restartSerial(_serial_gps, detectedBaud);
+                    // The module may not have followed. Only stay at the old
+                    // baud if it actually answers there; if it answers at
+                    // neither, the VALSET most likely took effect, so keep
+                    // 115200 instead of stranding the host at the old baud
+                    // while the module streams at the new one.
+                    restartSerial(_serial_gps, defaultBaud);
                     delay(100);
-                    clearBuffer();
+                    if (pollMonVer()) {
+                        LOG_WARN("MAX-M10S baud raise to 115200 not verified; staying at %d", defaultBaud);
+                    } else {
+                        restartSerial(_serial_gps, 115200);
+                        delay(100);
+                        if (pollMonVer()) {
+                            LOG_INFO("MAX-M10S UART raised %d -> 115200 (ack=%d, verified on retry)", defaultBaud,
+                                     acked ? 1 : 0);
+                        } else {
+                            LOG_WARN("MAX-M10S baud raise unverified at both bauds; keeping 115200");
+                        }
+                        detectedBaud = 115200;
+                    }
                 }
             }
 #endif

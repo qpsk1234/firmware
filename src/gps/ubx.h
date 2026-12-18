@@ -390,9 +390,10 @@ static const uint8_t _message_VALSET_QZSS_DCR_ENABLE[] = {0x00, 0x03, 0x00, 0x00
 static const uint8_t _message_VALSET_QZSS_DCR_DISABLE[] = {0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0xd0, 0x20,
                                                            0x00, 0x14, 0x00, 0x31, 0x10, 0x00, 0x32, 0x02,
                                                            0x91, 0x20, 0x00, 0x16, 0x00, 0x91, 0x20, 0x00};
-// CFG-UART1-BAUDRATE (0x40520001, U4) = 115200 in RAM+BBR. MAX-M10S defaults to 9600
-// (SPG 5.10) or 38400 (SPG 5.00); SFRBX + NAV-SAT streaming needs the higher rate.
-static const uint8_t _message_VALSET_UART1_BAUD_115200[] = {0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x52, 0x40,
+// CFG-UART1-BAUDRATE (0x40520001, U4) = 115200 in the RAM layer only, matching
+// the Cardputer viewer. MAX-M10S defaults to 9600 (SPG 5.10) or 38400
+// (SPG 5.00); SFRBX + NAV-SAT streaming needs the higher rate.
+static const uint8_t _message_VALSET_UART1_BAUD_115200[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x52, 0x40,
                                                              0x00, 0xc2, 0x01, 0x00};
 #endif
 
