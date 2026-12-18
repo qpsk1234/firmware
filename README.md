@@ -1,6 +1,6 @@
 # QZSS みちびき L1S 対応 Fork（l1s-develop）
 
-SenseCAP T1000-E（AG3335M）と M5Stack Unit C6L + U190（AT6668）などで、みちびき L1S の災危通報（MT43）・DCX（MT44）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
+SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・DCX（MT44）を、M5Stack Unit C6L + U190（AT6668）では現状 MT43 のみ（MT44 は受信できていません）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
 
 ## ベースとクレジット / Base and credits
 
@@ -32,13 +32,13 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 | `!l1s lang ja\|en` | 応答言語（既定 `ja`、保存されます） |
 | `!l1s @xxxx <コマンド>` | 対象ノード指定（ノード番号の下位4桁） |
 
-C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
+C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。AT6668 では現状 MT43 のみで、MT44（DCX）は受信できていません。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
 ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 
 ## C6L + MAX-M10S（feat/c6l-max-m10s-l1s ブランチ）
 
-AT6668（U190）は MT44（DCX）を出力しない可能性があるため、C6L の Grove UART に u-blox MAX-M10S を繋ぎ、UBX-RXM-SFRBX で MT43 / MT44 とも受信する代替構成です。モジュールは自動判別するので、U190（AT6668）と MAX-M10S のどちらを繋いでも同じファームウェアで動作します（同時接続は不可）。
+AT6668（U190）は現状 MT43 のみで MT44（DCX）は受信できていないため、C6L の Grove UART に u-blox MAX-M10S を繋ぎ、UBX-RXM-SFRBX で MT43 / MT44 とも受信する代替構成です。モジュールは自動判別するので、U190（AT6668）と MAX-M10S のどちらを繋いでも同じファームウェアで動作します（同時接続は不可）。
 
 配線（C6L Grove）: C6L G4（RX）← MAX-M10S TX、C6L G5（TX）→ MAX-M10S RX、GND 共通。電源は要注意で、MAX-M10S モジュール自体の上限は 3.6V です。ブレイクアウト基板にレギュレータが載っていることを確認できるまでは、Grove の 5V を直結しないでください（基板のピンシルクとレギュレータ有無を先に確認）。アンテナは U.FL に GNSS アンテナを接続してください。
 
