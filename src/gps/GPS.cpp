@@ -870,6 +870,12 @@ int GPS::getACK(uint8_t *buffer, uint16_t size, uint8_t requestedClass, uint8_t 
 // if GPS_BAUDRATE is specified in variant, only try that.
 static const int serialSpeeds[1] = {GPS_BAUDRATE};
 static const int rareSerialSpeeds[1] = {GPS_BAUDRATE};
+#elif defined(M5STACK_UNITC6L)
+// Grove UART receivers are interchangeable: AT6668 runs at 115200 and
+// MAX-M10S defaults to 9600 (SPG 5.10) or 38400 (SPG 5.00). Try the
+// AT6668 speed first so its detection path is unchanged.
+static const int serialSpeeds[3] = {115200, 9600, 38400};
+static const int rareSerialSpeeds[3] = {4800, 57600, GPS_BAUDRATE};
 #else
 static const int serialSpeeds[3] = {9600, 115200, 38400};
 static const int rareSerialSpeeds[3] = {4800, 57600, GPS_BAUDRATE};
@@ -1082,6 +1088,20 @@ bool GPS::verifyCachedProbePresence()
         else if (cachedProbeModel == GNSS_MODEL_UBLOX10)
             cachedProbeModelName = "U-blox 10";
 
+#if defined(M5STACK_UNITC6L) && defined(HAS_QZSS_DCR)
+        if (cachedProbeModel == GNSS_MODEL_UBLOX10) {
+            // The Grove UART also takes an AT6668 at the same 115200 baud, and
+            // its NMEA stream would pass the passive fallback below. Require
+            // a MON-VER identity so a module swap falls back to a full probe.
+            requireIdentity = true;
+            clearBuffer();
+            const uint8_t verLen = makeUBXPacket(0x0A, 0x04, 0, nullptr);
+            _serial_gps->write(UBXscratch, verLen);
+            uint8_t verBuf[128] = {};
+            present = getACK(verBuf, sizeof(verBuf), 0x0A, 0x04, 900) >= 40 && memcmp(&verBuf[30], "000A0000", 8) == 0;
+            break;
+        }
+#endif
         uint8_t cfg_rate[] = {0xB5, 0x62, 0x06, 0x08, 0x00, 0x00, 0x00, 0x00};
         UBXChecksum(cfg_rate, sizeof(cfg_rate));
         _serial_gps->write(cfg_rate, sizeof(cfg_rate));
@@ -2742,6 +2762,7 @@ GnssModel_t GPS::probe(int serialSpeed)
         return GNSS_MODEL_UNKNOWN;
     }
     case 6: {
+        LOG_DEBUG("Trying UBX-MON-VER (U-blox Family)...");
         uint8_t cfg_rate[] = {0xB5, 0x62, 0x06, 0x08, 0x00, 0x00, 0x00, 0x00};
         UBXChecksum(cfg_rate, sizeof(cfg_rate));
         clearBuffer();

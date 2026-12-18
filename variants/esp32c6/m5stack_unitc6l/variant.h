@@ -4,6 +4,11 @@ void c6l_init();
 #define GPS_RX_PIN 4
 #define GPS_TX_PIN 5
 #define GPS_BAUDRATE 115200
+// The Grove UART takes interchangeable receivers (AT6668 at 115200,
+// MAX-M10S at 9600/38400), so probe must sweep baud rates instead of
+// fixing on GPS_BAUDRATE. Without this, configuration.h defaults
+// GPS_BAUDRATE_FIXED to 1 whenever GPS_BAUDRATE is defined.
+#define GPS_BAUDRATE_FIXED 0
 
 #define I2C_SDA 10
 #define I2C_SCL 8
