@@ -1,4 +1,4 @@
-# QZSS みちびき L1S 対応 Fork（l1s-develop）
+# QZSS みちびき L1S 対応 Fork（l1s-cardputer-m5launcher）
 
 SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・DCX（MT44）を、M5Stack Unit C6L + U190（AT6668）では現状 MT43 のみ（MT44 は受信できていません）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
 
@@ -34,7 +34,11 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 
 C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。AT6668 では現状 MT43 のみで、MT44（DCX）は受信できていません。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
-ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+
+## Cardputer Adv M5Launcher 対応
+
+このブランチは Cardputer Adv を M5Launcher 配下で使うためのものです。LittleFS パーティションを `meshdata`（1.5MiB）に改名し、Launcher が設定データを保持できる構成にしています。merged bin の作成方法と実機確認項目は [variants/esp32s3/m5stack_cardputer_adv/M5LAUNCHER.md](variants/esp32s3/m5stack_cardputer_adv/M5LAUNCHER.md) を参照してください。Meshtastic 自身の OTA 更新は Launcher 配下では使えません。
 
 ## Cardputer Adv の暫定メモリ削減設定 / Temporary memory settings for Cardputer Adv
 
