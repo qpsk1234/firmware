@@ -1,10 +1,10 @@
-# QZSS みちびき L1S 対応 Fork（l1s-develop）
+# QZSS みちびき L1S 対応 Fork（feat/c6l-max-m10s-l1s）
 
-SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・DCX（MT44）を、M5Stack Unit C6L + U190（AT6668）では現状 MT43 のみ（MT44 は受信できていません）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
+SenseCAP T1000-E（AG3335M）ではみちびき L1S の災危通報（MT43）・DCX（MT44）を、M5Stack Unit C6L + U190（AT6668）では現状 MT43 のみ（MT44 は受信できていません）を、C6L + MAX-M10S では MT43・DCX（MT44）を受信し、日本語に展開して指定チャネルへ投稿する Fork です。解析結果と仕様は [docs/L1S-SPEC.md](docs/L1S-SPEC.md) を参照してください。
 
 ## ベースとクレジット / Base and credits
 
-このブランチは、t-miura 氏の [test/jp-tester-261212-QZSS-DCR-EBTKS](https://github.com/t-miura/firmware/tree/test/jp-tester-261212-QZSS-DCR-EBTKS) をベースに、こちら側の差分を追加コミットとして載せたものです。
+このブランチは `l1s-develop` から派生したカスタムブランチで、C6L + MAX-M10S 対応を追加したものです。t-miura 氏の更新（router/UDP 修正、QZSS 転送の堅牢化、JP プリセットのテスト更新、AT6668 probe の自己修復）と日本語表示形式の更新も取り込み済みです。
 
 QzssDcr の核は sake846 san のコードがベースで、sake846 san が first author、t-miura 氏は assistance として微修正を加えた形です。huge tnx sake846 san! コード表は azarashi 由来で、MIT ライセンス表記は `src/gps/QzssDcrCodeTables.LICENSE` を参照してください。
 
@@ -34,7 +34,7 @@ QzssDcr の核は sake846 san のコードがベースで、sake846 san が firs
 
 C6L + U190 は常時給電・常時受信のため `min` / `per` / `usb` / `act` は使えません。U190 は URANUS6 V6.3.8.0 以上が必要です。AT6668 では現状 MT43 のみで、MT44（DCX）は受信できていません。投稿先を指定しない場合、多くのノードが同じ共有チャネルへ投稿しないよう、LoRa へは投稿しません。`l1s-cmd` の PSK が漏れるとリモート許可中に設定を変更されるため、推測できない PSK にし、このチャネルの MQTT uplink/downlink は無効にしてください。
 
-ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261213.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
+ビルド済み T1000-E uf2: [docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2](docs/T1000-E-Mesh-L1S-l1s-develop-20261214.uf2)。自前ビルドは `pio run -e tracker-t1000-e`（T1000-E）/ `pio run -e m5stack-unitc6l`（C6L）です。技適の証明範囲と JP リージョン運用の関係は各自で確認してください。
 
 ## C6L + MAX-M10S（feat/c6l-max-m10s-l1s ブランチ）
 
@@ -45,6 +45,18 @@ AT6668（U190）は現状 MT43 のみで MT44（DCX）は受信できていな�
 設定は U190 と同じです。GPS モードを有効にし、`l1s-cmd` チャネルで `!l1s on` と `!l1s ch <投稿先番号>` を投稿します（受信既定 OFF、投稿先未指定では LoRa 投稿なし）。本体メニューの QZSS トグルでも同じ設定を変更できます。MAX-M10S の既定ボーレート 9600 / 38400 は自動検出し、検出後に UART を 115200 へ引き上げます（RAM のみ、再起動時は再検出）。位置情報は NMEA（GGA/RMC）で従来どおり取得します。
 
 実機確認済み（2026-12-18）: C6L + MAX-M10S ブレイクアウト基板で自動判別とボーレート引き上げ、MT43 / MT44 受信（30秒で MT43=18、MT44=20、CRC 全一致）。未検証項目: 投稿の長時間稼働、位置情報との共存の長時間確認、U190 へ戻したときの自動判別。
+
+## 災危通報の表示形式
+
+地域警報系（気象・洪水・海上）は、見出し・発表時刻・空行・太字の警報名・地域名（1件1行）の形式で、複数警報がある場合は警報グループ間に空行が入ります。分割送信時の番号は見出し直後に入ります（例: `DCR (1/2) 海上警報`）。
+
+```
+DCR 海上警報
+12/18 23:35 発表
+
+**海上風警報**
+瀬戸内海
+```
 
 ## 日本のプリセット方針 / Japan preset
 
